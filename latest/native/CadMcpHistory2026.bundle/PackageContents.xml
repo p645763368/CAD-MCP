@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ApplicationPackage SchemaVersion="1.0" AppVersion="1.0.0" ProductCode="{CC1E1E2B-FC86-41F3-B9A3-0F8CA8B2C533}" Name="CAD-MCP History" Description="Verified native undo and redo" Author="CAD-MCP">
+  <Components>
+    <RuntimeRequirements OS="Win64" Platform="AutoCAD*" SeriesMin="R25.1" SeriesMax="R25.1" />
+    <ComponentEntry AppName="CadMcpHistory2026" ModuleName="./Contents/Win64/CadMcpHistory2026.dll" LoadOnAutoCADStartup="True" />
+  </Components>
+</ApplicationPackage>

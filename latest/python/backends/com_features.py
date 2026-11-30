@@ -149,7 +149,7 @@ def native_call(backend,op,**args):
         ping=dispatch({'op':'ping'})
         if ping.get('version')!=VERSION:raise RuntimeError('Native bridge version mismatch; restart AutoCAD to load installed version')
         if time.monotonic()>call_deadline:raise RuntimeError('Native load exceeded its budget; no geometric operation was dispatched. Retry only after load completes.')
-        payload=dict(op=op,document=str(doc.FullName),**args)
+        payload=dict(op=op,document=str(doc.FullName or doc.Name),**args)
         result=dispatch(payload)
         if not result.get('ok'):raise ValueError(result.get('error','Native operation failed'))
         result['backend']='com_native_bridge';return result

@@ -311,9 +311,11 @@
   },
   "dimension_auto": {
     "parameters": {
-      "style": "chain连续、baseline基线、ordinate坐标标注。"
+      "style": "chain连续、baseline基线、ordinate坐标标注。",
+      "offset": "尺寸线距源线的偏移，图纸单位；须为正有限数。"
     },
-    "summary": "对给定直线实体自动生成尺寸"
+    "summary": "对给定直线实体自动生成尺寸",
+    "description": "为给定LINE生成尺寸；先检查全部源线，再准备当前角色的默认尺寸图层（缺失时创建）。明确指定的自定义层必须存在且未锁定；不接受零长线。offset使用当前图纸数值单位。生成方向随源线，标注显示受当前尺寸样式控制。"
   },
   "dimension_chain": {
     "parameters": {
@@ -657,7 +659,8 @@
       "headers": "可选列标题，数量应与数据列数一致。",
       "title": "标题文字，按输入原样使用。"
     },
-    "summary": "创建表格及表头"
+    "summary": "创建表格及表头",
+    "description": "创建原生TABLE表格；默认TEXT图层缺失时自动创建。自定义目标层必须存在且未锁定，创建前校验；设置失败会删除本次未完成表格。返回实际行高、列宽和边界，CAD样式可能调整请求尺寸。"
   },
   "entity_create_text": {
     "parameters": {
@@ -866,7 +869,8 @@
     "parameters": {
       "text": "写入的文字内容；entity_edit_text省略时保留原值。"
     },
-    "summary": "创建带箭头和文字的多重引线"
+    "summary": "创建带箭头和文字的多重引线",
+    "description": "按引线点和文字创建原生MLEADER；默认DIM图层缺失时自动创建。自定义目标层必须存在且未锁定；设置失败清理本次未完成对象。坐标、字高和箭头尺寸按图纸单位。"
   },
   "linetype_load": {
     "parameters": {
@@ -1586,7 +1590,8 @@
     "summary": "清理图纸中未使用的定义和样式"
   },
   "drawing_redo": {
-    "summary": "重做刚撤销的图纸操作"
+    "summary": "重做一步图纸历史并核验结果",
+    "description": "通过CadMcpHistory2026原生队列重做当前图纸的一步历史，并读回检查覆盖范围内的状态变化。必须先结束正在执行的命令和撤销组；无可观察变化返回ok=false、verified=false，不能按成功处理或盲目重复。验证覆盖本地实体几何/文字、部分图层及当前变量、视图，最多100000个本地实体；未覆盖的样式变化可能返回未验证。其他操作可能使重做历史失效。需AutoCAD 2026及已加载历史模块；不保存图纸。"
   },
   "drawing_round_geometry": {
     "summary": "图纸碎数整理：预览并将直线网端点/顶点归整到指定毫米网格"
@@ -1607,7 +1612,8 @@
     "summary": "分析已打开图纸的单位、图层、文字及几何分布"
   },
   "drawing_undo": {
-    "summary": "撤销最近的图纸操作"
+    "summary": "撤销一步图纸历史并核验结果",
+    "description": "通过CadMcpHistory2026原生队列撤销当前图纸的一步历史，并读回检查覆盖范围内的状态变化。必须先结束正在执行的命令和撤销组；无可观察变化返回ok=false、verified=false，不能按成功处理或盲目重复。验证覆盖本地实体几何/文字、部分图层及当前变量、视图，最多100000个本地实体；未覆盖的样式变化可能返回未验证。其他操作可能使重做历史失效。需AutoCAD 2026及已加载历史模块；不保存图纸。"
   },
   "drawing_unit_context": {
     "summary": "读取图纸单位并用已知长度校核；不修改图形或INSUNITS",
@@ -1698,7 +1704,8 @@
     "summary": "读取后端支持标记和实现模式"
   },
   "system_status": {
-    "summary": "读取 MCP 连接、后端和活动文档状态"
+    "summary": "读取 MCP 连接、后端和活动文档状态",
+    "description": "读取当前MCP版本、后端和活动文档状态。COM缓存失效时尝试重新连接正在运行的CAD；不会重放失败的修改操作。connected=true仅表示连接可读，具体工具仍受能力和参数限制。"
   },
   "template_list": {
     "summary": "列出图层模板及其内容"

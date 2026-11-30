@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "autocad-mcp-pro"
-version = "1.7.1"
+version = "1.7.2"
 description = "Maintained portable AutoCAD 2026 MCP architectural tooling"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -45,3 +45,6 @@ discovery = ["*.tsv", "*.json"]
 "share/cad-mcp/native/CadMcpStatus2026.bundle" = ["latest/native/CadMcpStatus2026.bundle/PackageContents.xml"]
 
 "share/cad-mcp/native/CadMcpBuilding2026.bundle/Contents/Win64" = ["latest/native/CadMcpBuilding2026.bundle/Contents/Win64/CadMcpBuilding2026.dll"]
+
+"share/cad-mcp/native/CadMcpHistory2026.bundle/Contents/Win64" = ["latest/native/CadMcpHistory2026.bundle/Contents/Win64/CadMcpHistory2026.dll"]
+"share/cad-mcp/native/CadMcpHistory2026.bundle" = ["latest/native/CadMcpHistory2026.bundle/PackageContents.xml"]

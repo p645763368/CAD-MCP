@@ -14,6 +14,7 @@ import os
 import sys
 import time
 import uuid
+import weakref
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from importlib.util import find_spec
@@ -122,6 +123,7 @@ except ImportError:
 # ---------------------------------------------------------------------------
 
 _COM_STATE: dict[str, Any] = {}  # keys: "app"
+_CONNECTED_BACKENDS = weakref.WeakSet()
 
 
 def _com_init():
@@ -215,33 +217,54 @@ def _solid_3d_capability() -> FeatureCapability:
     return FeatureCapability(False, reason="opt_in_disabled:set ENABLE_3D=true")
 
 
+_DISCONNECTED_HRESULTS = {-2147023174, -2147023170, -2147417848, -2147220995, -2147221246, -2147221005, -2147417842}
+
+
 def _acad_app():
-    """Return (or lazily create) the CAD Application COM object.
-
-    Must only be called from the COM executor thread.
-
-    The ProgID comes from ``CAD_PROGID`` (default ``AutoCAD.Application``) and
-    is honoured on *both* paths deliberately. ``Dispatch`` is not a passive
-    probe — it COM-launches the application and makes it visible — so honouring
-    the setting on ``GetActiveObject`` and then falling back to AutoCAD would
-    start the very application the operator said they were not using.
-    """
-    if "app" not in _COM_STATE:
-        progid = config.settings.cad_progid
+    """Validate the cached application before a write; never replay a failed write."""
+    _COM_STATE["last_acquire_launched"] = False
+    cached = _COM_STATE.get("app")
+    reconnecting = bool(_COM_STATE.get("reconnect_only"))
+    if cached is not None:
         try:
-            _COM_STATE["app"] = win32com.client.GetActiveObject(progid)
-        except Exception as exc:
-            log.debug("GetActiveObject(%r) failed, trying Dispatch: %s", progid, exc)
-            try:
-                _COM_STATE["app"] = win32com.client.Dispatch(progid)
-                _COM_STATE["app"].Visible = True
-            except Exception as exc:
-                raise RuntimeError(
-                    f"Cannot connect to CAD application {progid!r}: {exc}. Make sure it is "
-                    f"installed and running. (Set CAD_PROGID to change it; default "
-                    f"{config.DEFAULT_CAD_PROGID!r}.)"
-                ) from exc
-    return _COM_STATE["app"]
+            _wait_out_rejected_call(lambda: str(cached.Version), budget_s=2.0, first_pause_s=.05)
+            return cached
+        except AttributeError:
+            reconnecting = True
+        except _COM_ERROR as exc:
+            if exc.args[0] not in _DISCONNECTED_HRESULTS:
+                raise
+            reconnecting = True
+        _COM_STATE.pop("app", None)
+        _COM_STATE["reconnect_only"] = True
+    progid = config.settings.cad_progid
+    try:
+        candidate = win32com.client.GetActiveObject(progid)
+    except Exception as exc:
+        if reconnecting:
+            raise RuntimeError("Previous AutoCAD connection expired; open the intended AutoCAD instance and retry. No application was launched and no operation was replayed.") from exc
+        try:
+            candidate = win32com.client.Dispatch(progid)
+            candidate.Visible = True
+            _COM_STATE["last_acquire_launched"] = True
+        except Exception as launch_error:
+            raise RuntimeError(f"Cannot connect to CAD application {progid!r}; open AutoCAD first.") from launch_error
+    candidate = _com_unnarrow(candidate)
+    _wait_out_rejected_call(lambda: str(candidate.Version), budget_s=2.0, first_pause_s=.05)
+    _COM_STATE["app"] = candidate
+    try:
+        import win32process
+        _COM_STATE["cad_pid"] = win32process.GetWindowThreadProcessId(int(candidate.HWND))[1]
+    except Exception:
+        _COM_STATE.pop("cad_pid", None)
+    _COM_STATE.pop("reconnect_only", None)
+    if reconnecting:
+        for backend in list(_CONNECTED_BACKENDS):
+            backend._document_scope_key = None
+            backend._transaction_active = False
+            backend._reset_document_state()
+            backend._connected = True
+    return candidate
 
 
 #: ``AcSaveAsType`` template constants, newest first: ac2018_Template,
@@ -511,6 +534,30 @@ def _ensure_linetype_loaded(name: str) -> None:
     if name.lower() in existing:
         return
     _load_linetype(doc, name, _default_lin_file(doc))
+
+
+def _prepare_output_layer(layer, *, default=None):
+    if not layer:
+        return
+    doc = _acad_doc()
+    existing = next((item for item in doc.Layers if str(item.Name).casefold() == str(layer).casefold()), None)
+    if existing is None:
+        if default is None or str(layer).casefold() != str(default).casefold():
+            raise ValueError(f"Target layer does not exist: {layer}; create it before this operation")
+        existing = doc.Layers.Add(str(layer))
+    if bool(existing.Lock):
+        raise ValueError(f"Target layer is locked: {layer}; no entity created")
+
+
+# Direct COM edits need an explicit undo group. Existing transaction groups are preserved.
+_UNDOABLE_COM_METHODS = frozenset({
+    "entity_create_line", "entity_create_circle", "entity_create_arc", "entity_create_ellipse",
+    "entity_create_point", "entity_create_polyline", "entity_create_rectangle", "entity_create_spline",
+    "entity_create_text", "entity_create_mtext", "entity_create_table", "leader_create_mleader",
+    "dimension_linear", "dimension_aligned", "dimension_angular", "dimension_radius", "dimension_diameter",
+    "entity_move", "entity_copy", "entity_rotate", "entity_scale", "entity_mirror", "entity_offset",
+    "entity_delete", "entity_delete_many", "entity_edit_geometry", "entity_edit_text", "entity_set_properties",
+})
 
 
 def _apply_entity_attrs(entity, layer: str | None, color: int | None, linetype: str | None):
@@ -1754,6 +1801,7 @@ class ComBackend(AutoCADBackend):
         # on the first actual tool call so the server starts even if AutoCAD
         # is not open yet — it will be found as soon as the user opens it.
         self._executor = ThreadPoolExecutor(max_workers=1, initializer=_com_init)
+        _CONNECTED_BACKENDS.add(self)
         self._connected = True
         progid = config.settings.cad_progid
         log.info("COM backend ready (will connect to %s on first tool call)", progid)
@@ -1766,6 +1814,7 @@ class ComBackend(AutoCADBackend):
             )
 
     async def disconnect(self) -> None:
+        _CONNECTED_BACKENDS.discard(self)
         if self._executor:
             try:
                 self._executor.submit(_com_teardown)  # release COM apartment (R5)
@@ -1842,11 +1891,28 @@ class ComBackend(AutoCADBackend):
             raise RuntimeError("ComBackend not connected. Call connect() first.")
         loop = asyncio.get_running_loop()
         timeout = config.settings.com_call_timeout
-        future = loop.run_in_executor(self._executor, lambda: func(*args, **kwargs))
+        def execute():
+            parts = getattr(func, "__qualname__", "").split(".")
+            method = parts[-3] if len(parts) >= 3 and parts[-2] == "<locals>" else ""
+            if method not in _UNDOABLE_COM_METHODS or self._transaction_active:
+                return func(*args, **kwargs)
+            doc = _acad_doc()
+            if int(doc.GetVariable("CMDACTIVE")):
+                raise RuntimeError("Finish the active AutoCAD command before editing")
+            owns_group = not (int(doc.GetVariable("UNDOCTL")) & 8)
+            if owns_group:
+                doc.StartUndoMark()
+            try:
+                return func(*args, **kwargs)
+            finally:
+                if owns_group:
+                    doc.EndUndoMark()
+        future = loop.run_in_executor(self._executor, execute)
         try:
-            if timeout > 0:
-                return await asyncio.wait_for(future, timeout=timeout)
-            return await future
+            result = await asyncio.wait_for(future, timeout=timeout) if timeout > 0 else await future
+            if "app" in _COM_STATE:
+                self._connected = True
+            return result
         except TimeoutError as e:
             if not future.cancelled():
                 # The call raised TimeoutError instead of overrunning the
@@ -1884,9 +1950,10 @@ class ComBackend(AutoCADBackend):
             ) from e
         except _COM_ERROR as e:
             hr = e.args[0] if e.args else 0
-            if hr in (-2147221246, -2147221005, -2147417842):
+            if hr in _DISCONNECTED_HRESULTS:
                 _COM_STATE.pop("app", None)
                 self._connected = False
+                _COM_STATE["reconnect_only"] = True
             raise RuntimeError(
                 f"AutoCAD COM error ({hr:#010x}): {e.args[1] if len(e.args) > 1 else e}"
             ) from e
@@ -3137,16 +3204,8 @@ class ComBackend(AutoCADBackend):
 
         def _sync():
             progid = config.settings.cad_progid
-            app = _COM_STATE.get("app")
-            launched = False
-            if app is None:
-                try:
-                    app = win32com.client.GetActiveObject(progid)
-                except Exception as exc:
-                    log.debug("GetActiveObject(%r) failed, dispatching: %s", progid, exc)
-                    app = win32com.client.Dispatch(progid)
-                    launched = True
-                _COM_STATE["app"] = app
+            app = _acad_app()
+            launched = bool(_COM_STATE.get("last_acquire_launched", False))
             try:
                 app.Visible = bool(visible)
             except Exception as exc:  # some hosts refuse to hide
@@ -4684,22 +4743,16 @@ class ComBackend(AutoCADBackend):
         return await self.document_close(None, save=save, discard=not save)
 
     async def drawing_undo(self) -> dict:
-        def _sync():
-            doc = _acad_doc()
-            doc.SendCommand("_UNDO 1\n")
-            return {"ok": True, "message": "Undo applied"}
-
-        return await self._run(_sync)
+        from .history_bridge import run
+        if self._transaction_active:
+            raise ValueError("Commit or roll back the current transaction before undo")
+        return await self._run(run, "undo")
 
     async def drawing_redo(self) -> dict:
-        def _sync():
-            doc = _acad_doc()
-            doc.SendCommand("_REDO\n")
-            return {"ok": True, "message": "Redo applied"}
-
-        return await self._run(_sync)
-
-    # ── entity creation ───────────────────────────────────────────────────────
+        from .history_bridge import run
+        if self._transaction_active:
+            raise ValueError("Commit or roll back the current transaction before redo")
+        return await self._run(run, "redo")
 
     async def entity_create_line(
         self,
@@ -4831,8 +4884,7 @@ class ComBackend(AutoCADBackend):
         from engineering.annotation import prepare_table_layout
         layout = prepare_table_layout(rows, headers, column_widths, row_height, text_height, title)
         def _sync():
-            if layer:
-                _acad_doc().Layers.Item(layer)
+            _prepare_output_layer(layer, default="TEXT")
             table = _com_unnarrow(_msp().AddTable(_apoint(x,y),layout.row_count,
                                   layout.column_count,layout.row_height,layout.column_widths[0]))
             try:
@@ -4896,6 +4948,7 @@ class ComBackend(AutoCADBackend):
             )
 
         def _sync():
+            _prepare_output_layer(layer, default="DIM")
             flat = []
             for px, py in normalized:
                 flat.extend([px, py, 0.0])
@@ -5109,6 +5162,7 @@ class ComBackend(AutoCADBackend):
         text_override=None,
     ) -> EntityInfo:
         def _sync():
+            _prepare_output_layer(layer)
             mspace = _msp()
             # The ActiveX API has no AddDimLinear — rotated linear dims are
             # created with AddDimRotated (GH issue #3).
@@ -5137,6 +5191,7 @@ class ComBackend(AutoCADBackend):
         layer=None,
     ) -> EntityInfo:
         def _sync():
+            _prepare_output_layer(layer)
             mspace = _msp()
             dim = mspace.AddDimAligned(_apoint(x1, y1), _apoint(x2, y2), _apoint(dim_x, dim_y))
             if layer:
@@ -5159,6 +5214,7 @@ class ComBackend(AutoCADBackend):
         layer=None,
     ) -> EntityInfo:
         def _sync():
+            _prepare_output_layer(layer)
             mspace = _msp()
             dim = mspace.AddDimAngular(
                 _apoint(vx, vy),
@@ -5187,6 +5243,7 @@ class ComBackend(AutoCADBackend):
         text_override=None,
     ) -> EntityInfo:
         def _sync():
+            _prepare_output_layer(layer)
             mspace = _msp()
             dim = mspace.AddDimRadial(
                 _apoint(cx, cy), _apoint(chord_x, chord_y), float(leader_length)
@@ -5213,6 +5270,7 @@ class ComBackend(AutoCADBackend):
         text_override=None,
     ) -> EntityInfo:
         def _sync():
+            _prepare_output_layer(layer)
             mspace = _msp()
             dim = mspace.AddDimDiametric(_apoint(x1, y1), _apoint(x2, y2), float(leader_length))
             if layer:
@@ -6961,7 +7019,7 @@ class ComBackend(AutoCADBackend):
                     "autocad_version": version,
                     "open_documents": doc_count,
                     "active_document": active_doc,
-                    "transaction_active": tx_active,
+                    "transaction_active": self._transaction_active,
                     # Accurate capability list: the backend authors 2D entities
                     # (lines/arcs/circles/polylines/text/hatch/dims/blocks). It
                     # does NOT create 3D solids, so the old "all_entity_types"

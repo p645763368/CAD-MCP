@@ -4080,7 +4080,7 @@
   },
   {
     "name": "dimension_auto",
-    "description": "对给定直线实体自动生成尺寸。\n限制/副作用：当前COM实现仅支持 LINE，不能对任意闭合轮廓自动完整标注。\n风险：创建/修改实体、图纸设置或交互状态；先确认活动文档。\n检索：dimension auto。",
+    "description": "为给定LINE生成尺寸；先检查全部源线，再准备当前角色的默认尺寸图层（缺失时创建）。明确指定的自定义层必须存在且未锁定；不接受零长线。offset使用当前图纸数值单位。生成方向随源线，标注显示受当前尺寸样式控制。",
     "parameters": {
       "additionalProperties": false,
       "properties": {
@@ -4098,7 +4098,7 @@
         },
         "offset": {
           "default": 10.0,
-          "description": "偏移量；实体分页时表示跳过条数。Dimension-line offset from the geometry (mm) [>0；默认=10.0]",
+          "description": "尺寸线距源线的偏移，图纸单位；须为正有限数。",
           "exclusiveMinimum": 0,
           "type": "number"
         }
@@ -4125,7 +4125,7 @@
           "ordinate dimensions",
           "quick dimension"
         ],
-        "limits": "限制/副作用：当前COM实现仅支持 LINE，不能对任意闭合轮廓自动完整标注。",
+        "limits": "为给定LINE生成尺寸；先检查全部源线，再准备当前角色的默认尺寸图层（缺失时创建）。明确指定的自定义层必须存在且未锁定；不接受零长线。offset使用当前图纸数值单位。生成方向随源线，标注显示受当前尺寸样式控制。",
         "risk": "write",
         "reviewed_backend": "com",
         "catalog_revision": "2026-11-27.zh-review1",
@@ -6575,7 +6575,7 @@
   },
   {
     "name": "drawing_redo",
-    "description": "重做刚撤销的图纸操作。\n限制/副作用：依赖仍有效的重做历史。\n风险：可能删除/替换对象、覆盖文件或执行高影响操作；按可选参数的最高风险标记。\n检索：drawing redo。",
+    "description": "通过CadMcpHistory2026原生队列重做当前图纸的一步历史，并读回检查覆盖范围内的状态变化。必须先结束正在执行的命令和撤销组；无可观察变化返回ok=false、verified=false，不能按成功处理或盲目重复。验证覆盖本地实体几何/文字、部分图层及当前变量、视图，最多100000个本地实体；未覆盖的样式变化可能返回未验证。其他操作可能使重做历史失效。需AutoCAD 2026及已加载历史模块；不保存图纸。",
     "parameters": {
       "additionalProperties": false,
       "properties": {},
@@ -6583,7 +6583,7 @@
     },
     "meta": {
       "cad": {
-        "summary": "重做刚撤销的图纸操作",
+        "summary": "重做一步图纸历史并核验结果",
         "cost": "destructive",
         "acad": [
           "REDO",
@@ -6594,12 +6594,13 @@
           "reapply the change",
           "undo the undo"
         ],
-        "limits": "限制/副作用：依赖仍有效的重做历史。",
+        "limits": "通过CadMcpHistory2026原生队列重做当前图纸的一步历史，并读回检查覆盖范围内的状态变化。必须先结束正在执行的命令和撤销组；无可观察变化返回ok=false、verified=false，不能按成功处理或盲目重复。验证覆盖本地实体几何/文字、部分图层及当前变量、视图，最多100000个本地实体；未覆盖的样式变化可能返回未验证。其他操作可能使重做历史失效。需AutoCAD 2026及已加载历史模块；不保存图纸。",
         "risk": "destructive",
         "reviewed_backend": "com",
         "catalog_revision": "2026-11-27.zh-review1",
         "zh_aliases": [
-          "重做刚撤销的图纸操作"
+          "重做刚撤销的图纸操作",
+          "重做一步图纸历史并核验结果"
         ],
         "search_terms_en": "Reapply the operation you just undid."
       }
@@ -7252,7 +7253,7 @@
   },
   {
     "name": "drawing_undo",
-    "description": "撤销最近的图纸操作。\n限制/副作用：作用于当前文档的撤销历史，可能撤销用户操作。\n风险：可能删除/替换对象、覆盖文件或执行高影响操作；按可选参数的最高风险标记。\n检索：drawing undo。",
+    "description": "通过CadMcpHistory2026原生队列撤销当前图纸的一步历史，并读回检查覆盖范围内的状态变化。必须先结束正在执行的命令和撤销组；无可观察变化返回ok=false、verified=false，不能按成功处理或盲目重复。验证覆盖本地实体几何/文字、部分图层及当前变量、视图，最多100000个本地实体；未覆盖的样式变化可能返回未验证。其他操作可能使重做历史失效。需AutoCAD 2026及已加载历史模块；不保存图纸。",
     "parameters": {
       "additionalProperties": false,
       "properties": {},
@@ -7260,7 +7261,7 @@
     },
     "meta": {
       "cad": {
-        "summary": "撤销最近的图纸操作",
+        "summary": "撤销一步图纸历史并核验结果",
         "cost": "destructive",
         "acad": [
           "UNDO"
@@ -7271,12 +7272,13 @@
           "revert the last change",
           "step back"
         ],
-        "limits": "限制/副作用：作用于当前文档的撤销历史，可能撤销用户操作。",
+        "limits": "通过CadMcpHistory2026原生队列撤销当前图纸的一步历史，并读回检查覆盖范围内的状态变化。必须先结束正在执行的命令和撤销组；无可观察变化返回ok=false、verified=false，不能按成功处理或盲目重复。验证覆盖本地实体几何/文字、部分图层及当前变量、视图，最多100000个本地实体；未覆盖的样式变化可能返回未验证。其他操作可能使重做历史失效。需AutoCAD 2026及已加载历史模块；不保存图纸。",
         "risk": "destructive",
         "reviewed_backend": "com",
         "catalog_revision": "2026-11-27.zh-review1",
         "zh_aliases": [
-          "撤销最近的图纸操作"
+          "撤销最近的图纸操作",
+          "撤销一步图纸历史并核验结果"
         ],
         "search_terms_en": "Step back one operation."
       }
@@ -8810,7 +8812,7 @@
   },
   {
     "name": "entity_create_table",
-    "description": "创建表格及表头。\n限制/副作用：COM原生TABLE；bounds为实际读回边界，requested_bounds仅为请求值；行高列宽可能受CAD样式下限调整。\n风险：创建/修改实体、图纸设置或交互状态；先确认活动文档。\n检索：entity create table。\nCOM新增图形进入活动布局；坐标仍按WCS，长度按图纸单位。",
+    "description": "创建原生TABLE表格；默认TEXT图层缺失时自动创建。自定义目标层必须存在且未锁定，创建前校验；设置失败会删除本次未完成表格。返回实际行高、列宽和边界，CAD样式可能调整请求尺寸。",
     "parameters": {
       "additionalProperties": false,
       "properties": {
@@ -8915,7 +8917,7 @@
           "schedule",
           "revision table"
         ],
-        "limits": "限制/副作用：COM原生TABLE；bounds为实际读回边界，requested_bounds仅为请求值；行高列宽可能受CAD样式下限调整。\n\n\nCOM新增图形进入活动布局；坐标仍按WCS，长度按图纸单位。",
+        "limits": "创建原生TABLE表格；默认TEXT图层缺失时自动创建。自定义目标层必须存在且未锁定，创建前校验；设置失败会删除本次未完成表格。返回实际行高、列宽和边界，CAD样式可能调整请求尺寸。",
         "risk": "write",
         "reviewed_backend": "com",
         "catalog_revision": "2026-11-27.zh-review1",
@@ -12196,7 +12198,7 @@
   },
   {
     "name": "leader_create_mleader",
-    "description": "创建带箭头和文字的多重引线。\n限制/副作用：COM 原生 MLEADER；ezdxf 为组合表示；points 为引线顶点。\n风险：创建/修改实体、图纸设置或交互状态；先确认活动文档。\n检索：leader create mleader。\nCOM新增图形进入活动布局；坐标仍按WCS，长度按图纸单位。",
+    "description": "按引线点和文字创建原生MLEADER；默认DIM图层缺失时自动创建。自定义目标层必须存在且未锁定；设置失败清理本次未完成对象。坐标、字高和箭头尺寸按图纸单位。",
     "parameters": {
       "additionalProperties": false,
       "properties": {
@@ -12261,7 +12263,7 @@
           "pointer note",
           "balloon"
         ],
-        "limits": "限制/副作用：COM 原生 MLEADER；ezdxf 为组合表示；points 为引线顶点。\n\n\nCOM新增图形进入活动布局；坐标仍按WCS，长度按图纸单位。",
+        "limits": "按引线点和文字创建原生MLEADER；默认DIM图层缺失时自动创建。自定义目标层必须存在且未锁定；设置失败清理本次未完成对象。坐标、字高和箭头尺寸按图纸单位。",
         "risk": "write",
         "reviewed_backend": "com",
         "catalog_revision": "2026-11-27.zh-review1",
@@ -14730,7 +14732,7 @@
   },
   {
     "name": "system_status",
-    "description": "读取 MCP 连接、后端和活动文档状态。\n限制/副作用：注册数量不等于全部分支均验证成功。\n风险：只读查询，不写入图形或输出文件。\n检索：system status。",
+    "description": "读取当前MCP版本、后端和活动文档状态。COM缓存失效时尝试重新连接正在运行的CAD；不会重放失败的修改操作。connected=true仅表示连接可读，具体工具仍受能力和参数限制。",
     "parameters": {
       "additionalProperties": false,
       "properties": {},
@@ -14747,7 +14749,7 @@
           "backend status",
           "health check"
         ],
-        "limits": "限制/副作用：注册数量不等于全部分支均验证成功。",
+        "limits": "读取当前MCP版本、后端和活动文档状态。COM缓存失效时尝试重新连接正在运行的CAD；不会重放失败的修改操作。connected=true仅表示连接可读，具体工具仍受能力和参数限制。",
         "risk": "read",
         "reviewed_backend": "com",
         "catalog_revision": "2026-11-27.zh-review1",

@@ -647,6 +647,19 @@ class PremiumContract(ABC):
                 raise RuntimeError(f"dimension_auto: line {h} missing start/end.")
             segs.append((float(s[0]), float(s[1]), float(e[0]), float(e[1])))
 
+        # Validate every source before creating the documented default dimension layer.
+        if not math.isfinite(float(offset)) or float(offset) <= 0:
+            raise ValueError("dimension_auto offset must be finite and positive")
+        if any(math.hypot(ex-sx, ey-sy) <= 1e-12 for sx,sy,ex,ey in segs):
+            raise ValueError("dimension_auto cannot dimension a zero-length line")
+        layers = await self.layer_list()
+        target = next((item for item in layers if item.name.casefold() == dim_layer.casefold()), None)
+        if target is None:
+            if layer is not None:
+                raise ValueError(f"Target layer does not exist: {dim_layer}")
+            await self.layer_create(dim_layer)
+        elif getattr(target, "locked", False):
+            raise ValueError(f"Target layer is locked: {dim_layer}")
         off = float(offset)
         results: list[EntityInfo] = []
 
