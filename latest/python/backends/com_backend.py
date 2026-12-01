@@ -5036,6 +5036,51 @@ class ComBackend(AutoCADBackend):
 
         return await self._run(_sync)
 
+    async def entity_create_hatch_spaced(self, boundary_points, spacing_mm, angle=0.0, layer=None, color=None, model_units=None):
+        from .efficiency import spacing_units
+        def _sync():
+            if not math.isfinite(angle):
+                raise ValueError("angle必须为有限数")
+            spacing, units = spacing_units(spacing_mm, model_units, int(_acad_doc().GetVariable("INSUNITS")))
+            if len(boundary_points) < 3 or any(len(p)!=2 or not all(math.isfinite(v) for v in p) for p in boundary_points):
+                raise ValueError("至少三个有限XY边界点")
+            from shapely.geometry import Polygon
+            polygon = Polygon(boundary_points)
+            if not polygon.is_valid or polygon.area <= 0:
+                raise ValueError("边界必须为有效且有面积的简单闭合多边形")
+            bounds = polygon.bounds
+            if math.hypot(bounds[2]-bounds[0], bounds[3]-bounds[1])/spacing > 100000:
+                raise ValueError("预计填充线过多；请增大spacing_mm")
+            _prepare_output_layer(layer)
+            mspace = _msp()
+            loop = mspace.AddLightWeightPolyline(_av([v for p in boundary_points for v in p]))
+            hatch = None
+            try:
+                loop.Closed = True
+                outer = win32com.client.VARIANT(pythoncom.VT_ARRAY | pythoncom.VT_DISPATCH, [loop])
+                hatch = mspace.AddHatch(0, "USER", False)
+                hatch.AppendOuterLoop(outer)
+                hatch.PatternSpace = spacing
+                hatch.PatternAngle = deg2rad(angle)
+                hatch.PatternDouble = False
+                _apply_entity_attrs(hatch, layer, color, None)
+                hatch.Evaluate()
+                info = _entity_info(hatch)
+                info.properties.update(pattern="USER", spacing_drawing_units=float(hatch.PatternSpace), spacing_mm=float(hatch.PatternSpace)*spacing_mm/spacing, model_units=units, angle_deg=angle)
+            except Exception:
+                if hatch is not None: hatch.Delete()
+                raise
+            finally:
+                loop.Delete()
+            _regen()
+            return info
+        return await self._run(_sync)
+
+    async def view_capture(self, window=None, restore_view=False):
+        from .efficiency import capture_view
+        import sys
+        return await self._run(capture_view, sys.modules[__name__], window, restore_view)
+
     async def entity_create_spline(
         self,
         fit_points,
@@ -6751,7 +6796,7 @@ class ComBackend(AutoCADBackend):
                 "backend": "com",
                 "self_intersecting": self_intersecting,
                 "perimeter_exact": perimeter is not None,
-                "loop_count": 1,
+                "loop_count": __import__("backends.efficiency", fromlist=["hatch_loop_count"]).hatch_loop_count(ent, obj_name),
             }
 
         return await self._run(_sync)

@@ -17,7 +17,7 @@ import math
 import sys
 import time
 from dataclasses import asdict
-from typing import Annotated, Any
+from typing import Literal, Annotated, Any
 
 from fastmcp import Context, FastMCP
 from fastmcp.exceptions import ToolError
@@ -1728,13 +1728,23 @@ async def entity_create_hatch(
     angle: Annotated[float, "Pattern rotation angle in degrees"] = 0.0,
     layer: Annotated[str | None, "Layer name"] = None,
     color: Annotated[int | None, "ACI color code"] = None,
+    spacing_mm: Annotated[float | None, "仅pattern=USER：单向平行线的实际间距，毫米，须为正数；不改图纸单位"] = None,
+    model_units: Annotated[Literal["mm", "cm", "m", "inch", "ft"] | None, "仅间距模式：显式实际模型单位；省略读取INSUNITS"] = None,
     ctx: Context = None,
 ) -> dict:
     """Create a hatch fill pattern inside a closed boundary polygon."""
     await ctx.debug(f"Creating hatch pattern={pattern} scale={scale}")
-    result = await _backend(ctx).entity_create_hatch(
-        pattern, boundary_points, scale, angle, layer, color
-    )
+    backend = _backend(ctx)
+    if spacing_mm is not None:
+        if pattern.upper() != "USER" or scale != 1.0:
+            raise ValueError("spacing_mm需pattern=USER且scale=1；angle为实际斜线角度")
+        if not hasattr(backend, "entity_create_hatch_spaced"):
+            raise ValueError("明确线距模式当前仅支持COM")
+        result = await backend.entity_create_hatch_spaced(boundary_points, spacing_mm, angle, layer, color, model_units)
+    else:
+        if pattern.upper() == "USER" or model_units is not None:
+            raise ValueError("USER/model_units必须同时提供spacing_mm")
+        result = await backend.entity_create_hatch(pattern, boundary_points, scale, angle, layer, color)
     return _dc(result)
 
 
@@ -2744,6 +2754,11 @@ async def entity_list(
     offset: Annotated[int, Field(description="Number of entities to skip", ge=0)] = 0,
     fields: ResultFields = None,
     compact: ResultCompact = False,
+    include_blocks: Annotated[bool, "只读递归展开静态块，返回WCS几何；路径句柄不能用于修改。动态块、外参和裁剪块明确报告未读取"] = False,
+    use_snapshot: Annotated[bool, "建立可复用模型快照，offset从0开始；返回snapshot_token供后续分页"] = False,
+    snapshot_token: Annotated[str | None, "后续分页复用的快照标识；其余筛选/字段/include_blocks参数须相同，图纸改变后拒绝"] = None,
+    region: Annotated[list[float] | None, "快照模式WCS包围盒筛选[xmin,ymin,xmax,ymax]；与对象包围盒相交，不裁剪几何"] = None,
+    allow_partial: Annotated[bool, "快照模式：允许返回已读取记录及errors；complete=false时不得当作全量"] = False,
     ctx: Context = None,
 ) -> list[dict] | dict:
     """List entities in the drawing with optional type and layer filters.
@@ -2769,6 +2784,18 @@ async def entity_list(
     await ctx.info(f"Listing entities type={type_filter} layer={layer_filter} limit={capped}")
     b = _backend(ctx)
     total = None
+    if include_blocks or use_snapshot or snapshot_token is not None or region is not None:
+        if not hasattr(b, "entity_snapshot"):
+            raise ValueError("递归/可复用快照当前仅支持AutoCAD模型布局")
+        page = await b.entity_snapshot(type_filter, layer_filter, capped, offset, fields, include_blocks, snapshot_token, region)
+        if page["errors"] and not allow_partial:
+            raise ToolError("读取不完整；缩小范围或allow_partial=true查看遗漏：" + str(page["errors"][:20]))
+        result = [EntityInfo(**row) for row in page["rows"]]
+        shaped = _shape_rows(result, spec=EntityInfo, fields=fields, compact=True, tool="entity_list", total=page["total"], offset=offset)
+        shaped.update({k:v for k,v in page.items() if k not in {"rows", "total", "ok"}})
+        return shaped
+    if allow_partial:
+        raise ValueError("allow_partial仅用于快照模式")
     native_page = hasattr(b, "entity_page")
     if native_page:
         page = await b.entity_page(type_filter, layer_filter, capped, offset, fields)
@@ -5094,6 +5121,7 @@ async def view_zoom_and_screenshot(
     y1: Annotated[float | None, "Optional: zoom to window corner Y1"] = None,
     x2: Annotated[float | None, "Optional: zoom to window corner X2"] = None,
     y2: Annotated[float | None, "Optional: zoom to window corner Y2"] = None,
+    restore_view: Annotated[bool, "截图后恢复原视图；COM仅支持无透视无扭转且UCS未旋转的俯视图，外部切图/视图变化时不覆盖"] = False,
     ctx: Context = None,
 ):
     """Zoom to extents (or window if coordinates given), then capture a screenshot.
@@ -5104,6 +5132,16 @@ async def view_zoom_and_screenshot(
 
     await ctx.info("Zooming and capturing screenshot")
     b = _backend(ctx)
+
+    values = [x1,y1,x2,y2]
+    if any(v is None for v in values) and not all(v is None for v in values):
+        raise ValueError("四个窗口坐标须同时提供或同时省略")
+    if hasattr(b, "view_capture"):
+        captured = await b.view_capture(None if x1 is None else values, restore_view)
+        png = captured.pop("png")
+        return ToolResult(content=[Image(data=png, format="png").to_image_content()], structured_content=captured)
+    if restore_view:
+        raise ValueError("restore_view当前仅支持COM")
 
     await ctx.report_progress(10, 100)
     if x1 is not None and y1 is not None and x2 is not None and y2 is not None:

@@ -3,7 +3,7 @@
     "parameters": {
       "flatten_tolerance": "近似曲线离散时允许的最大弦偏差，图纸单位；用于样条及非完整椭圆等。"
     },
-    "summary": "读取已有面域或曲线的面积与周长"
+    "summary": "读取已有对象面积、周长及填充边界数量"
   },
   "arch_catalogue_insert": {
     "parameters": {
@@ -625,11 +625,12 @@
   },
   "entity_create_hatch": {
     "parameters": {
-      "pattern": "填充图案名称，如SOLID、ANSI31；hatch_edit传空字符串时保留原图案。",
+      "pattern": "图案名称，如SOLID、ANSI31；USER表示按spacing_mm创建单向平行线，仅COM支持。",
       "boundary_points": "闭合边界顶点[[x,y],...]，图纸单位。",
-      "angle": "填充图案旋转角，单位度。"
+      "angle": "角度，单位度：预定义图案为旋转角；USER模式为斜线的实际方向，45为45度。",
+      "scale": "预定义图案倍率，不是物理间距；USER模式须为1，实际间距由spacing_mm指定。"
     },
-    "summary": "在给定多边形内创建填充"
+    "summary": "按边界创建图案填充或指定实际线距的斜线填充"
   },
   "entity_create_line": {
     "parameters": {
@@ -704,9 +705,9 @@
       "type_filter": "实体类型筛选，如LINE、CIRCLE、ARC、LWPOLYLINE、TEXT、MTEXT、INSERT；null不限制。",
       "layer_filter": "图层名称筛选；null不限制图层。",
       "fields": "按给定顺序投影返回字段，如[\"handle\",\"type\"]；properties.<key>取一层嵌套字段；null返回完整记录，无效字段拒绝。",
-      "compact": "true返回紧凑字段/行结构，并包含total、truncated、next_offset等完整性字段；false返回普通对象列表。"
+      "compact": "默认模式true返回紧凑结构，false返回对象列表；递归/快照模式固定返回紧凑结构和快照元数据。"
     },
-    "summary": "分页列出活动布局中的实体"
+    "summary": "分页读取图元，可只读展开块内几何并复用快照"
   },
   "entity_mirror": {
     "parameters": {
@@ -1735,7 +1736,7 @@
     "summary": "列出已保存的命名视图"
   },
   "view_zoom_and_screenshot": {
-    "summary": "先缩放视图再截图"
+    "summary": "缩放、刷新并核对视图后截图，可恢复原视图"
   },
   "view_zoom_extents": {
     "summary": "缩放视图以显示图纸整体范围"

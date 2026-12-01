@@ -12,8 +12,8 @@ public class Bridge {
  static double[] XY(Point3d p)=>new[]{p.X,p.Y};
  static double[] XY2(Point2d p)=>new[]{p.X,p.Y};
  static double Deg(double x)=>x*180/Math.PI;
- static object Chunk(int offset)=>new {ok=true,token,offset,data=cached.Substring(offset,Math.Min(2200,cached.Length-offset)),length=cached.Length};
- [LispFunction("MCPPROJECTFIX2026")]
+ static object Chunk(int offset)=>new {ok=true,token,offset,data=cached.Substring(offset,Math.Min(64000,cached.Length-offset)),length=cached.Length};
+ [LispFunction("MCPPROJECTFIX2026V4")]
  public static ResultBuffer Run(ResultBuffer args){
   object result;
   try{
@@ -29,13 +29,14 @@ public class Bridge {
     result=op switch {
      "ping"=>new {ok=true,version="1.0.0"},
      "entities"=>Entities(a,db,tr),
+     "entity_snapshot"=>SnapshotReader.Read(a,db,tr),
      "viewports"=>Viewports(a,db,tr),
      "viewport_delete"=>DeleteViewport(a,db,tr),
      "dimension_chain"=>Dimensions(a,db,tr),
      _=>throw new ArgumentException("Unknown operation")};
     tr.Commit();
     var json=JsonSerializer.Serialize(result);
-    if(json.Length>6000){cached=json;token=Guid.NewGuid().ToString("N");document=doc.Name;expires=DateTime.UtcNow.AddMinutes(2);result=Chunk(0);}
+    if(json.Length>64000){cached=json;token=Guid.NewGuid().ToString("N");document=doc.Name;expires=DateTime.UtcNow.AddMinutes(2);result=Chunk(0);}
    }
   }catch(System.Exception e){result=new {ok=false,error=e.Message};}
   return new ResultBuffer(new TypedValue((int)LispDataType.Text,JsonSerializer.Serialize(result)));

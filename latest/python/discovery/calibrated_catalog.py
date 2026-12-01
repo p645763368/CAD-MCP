@@ -235,6 +235,9 @@ def zh_score(tool,query):
     # Resolve common Chinese task phrases before weak character overlap.
     # Object and action must both match; bare numbers never imply an edit.
     preferred = set()
+    if any(w in query for w in ["块内", "块内部", "嵌套块", "读取块", "复用快照"]):preferred.add("entity_list")
+    if any(w in query for w in ["填充间距", "填充线距", "斜线间距", "米制填充"]):preferred.add("entity_create_hatch")
+    if "填充" in query and any(w in query for w in ["边界数量", "环数"]):preferred.add("analysis_measure_entity")
     if '面积' in query and any(w in query for w in ['这个', '已有', '现有', '测量', '闭合多段线']) and not any(w in query for w in ['坐标', '顶点', '汇总', '计容']):
         preferred.add('analysis_measure_entity')
     if any(w in query for w in ['重合', '重线', '重复']) and any(w in query for w in ['检查', '查找', '找出', '查询']) and not any(w in query for w in ['编号', '轴号', '型号']):

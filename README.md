@@ -6,7 +6,7 @@
 
 你可以让它整理门窗图层、生成轴网和轴号、补尺寸、统计闭合房间、整理墙线碎数，排布停车位，或设置布局视口并交付 DWG/PDF。操作过程可在 CAD 顶部查看，也可以随时暂停接入。
 
-当前版本 **1.7.2**。支持 **Windows x64 + 完整版 AutoCAD 2026**。
+当前版本 **1.7.3**。支持 **Windows x64 + 完整版 AutoCAD 2026**。
 
 [功能介绍](#能帮你完成什么) · [全部工具](#全部工具分类清单) · [安装使用](#安装与首次使用) · [使用示例](#日常使用示例) · [适用范围](#使用前了解这些范围) · [更新方法](#更新方法)
 
@@ -111,10 +111,10 @@
 |`analysis_list_properties`|读取实体可用的属性详情。|
 |`analysis_measure_area`|按输入顶点计算多边形面积和周长。|
 |`analysis_measure_distance`|计算输入两点间的二维距离。|
-|`analysis_measure_entity`|读取已有面域或曲线的面积与周长。|
+|`analysis_measure_entity`|读取已有对象面积、周长及填充边界数量。|
 |`entity_get`|按句柄读取实体及已暴露属性。|
 |`entity_get_xdata`|读取实体的扩展数据 XDATA。|
-|`entity_list`|按类型和图层分页读取实体；紧凑模式报告总数和截断情况。|
+|`entity_list`|分页读取图元，可只读展开块内几何并复用快照。|
 
 <a id="tool-category-5"></a>
 
@@ -323,7 +323,7 @@
 
 |工具|用途说明|
 |---|---|
-|`entity_create_hatch`|在给定多边形内创建填充。|
+|`entity_create_hatch`|按边界创建图案填充或指定实际线距的斜线填充。|
 |`hatch_add_boundary`|为已有填充增加内边界岛屿。|
 |`hatch_edit`|修改已有填充图案、比例和颜色。|
 |`hatch_set_gradient`|把已有填充改为渐变填充。|
@@ -397,7 +397,7 @@
 |`view_zoom_extents`|缩放视图以显示图纸整体范围。|
 |`view_zoom_window`|缩放视图显示指定矩形范围。|
 |`view_screenshot`|截取当前CAD窗口画面，保持显示范围。|
-|`view_zoom_and_screenshot`|先缩放视图再截图。|
+|`view_zoom_and_screenshot`|缩放、刷新并核对视图后截图，可恢复原视图。|
 |`view_named_list`|列出已保存的命名视图。|
 |`view_named_save`|保存当前或指定范围为命名视图。|
 |`view_named_restore`|恢复一个命名视图的显示范围。|

@@ -19,7 +19,7 @@ entity_create_text|w|创建单行文字|text 为实际内容，height 使用图�
 entity_create_mtext|w|创建可换行的多行文字|width 控制文本框宽度；支持 AutoCAD 格式码
 entity_create_table|w|创建表格及表头|COM原生TABLE；bounds为实际读回边界，requested_bounds仅为请求值；行高列宽可能受CAD样式下限调整
 leader_create_mleader|w|创建带箭头和文字的多重引线|COM 原生 MLEADER；ezdxf 为组合表示；points 为引线顶点
-entity_create_hatch|w|在给定多边形内创建填充|输入闭合轮廓点，不自动推断墙体边界
+entity_create_hatch|w|按边界创建图案填充或指定实际线距的斜线填充|现有pattern/scale保留倍率含义。COM可指定pattern=USER、spacing_mm和angle，按INSUNITS或model_units换算实际间距；USER为单向平行线，angle为实际角度，scale须为1。未知单位拒绝，不改图纸单位。边界由用户提供，不自动推断外墙或扣减；内边界用hatch_add_boundary
 entity_create_spline|w|按拟合点创建样条曲线|输入点为曲线需经过的拟合点
 entity_create_ellipse|w|按中心和长轴向量创建椭圆|major_x/y 是相对向量，ratio 为短长轴比
 entity_create_point|w|创建坐标点标记|点的可见外观受图纸点样式控制
@@ -56,7 +56,7 @@ selection_window|r|按矩形与实体包围盒关系查询对象|COM只查模型
 selection_polygon|r|按多边形与实体包围盒角点查询对象|COM只查模型空间，按包围盒角点测试；交叉时可能漏选/误选，不是精确图形相交
 selection_filter|r|按类型、图层、颜色等属性查询实体|COM遍历模型空间；min_area仅适用于支持测量的对象
 entity_get|r|按句柄读取实体及已暴露属性|不是完整 DWG 数据；类型专有信息可能缺失
-entity_list|r|分页列出活动布局中的实体|COM按活动布局读取；仅compact=true报告total/truncated/next_offset；单页不代表全量
+entity_list|r|分页读取图元，可只读展开块内几何并复用快照|默认按活动布局分页。COM模型布局可用include_blocks/use_snapshot/region启用快照，固定返回紧凑结构及snapshot_token；后续分页保持相同筛选和字段。图纸修改、切换到其他图纸或5分钟后拒绝复用。静态块只读递归，WCS坐标，块定义只扫描一次；嵌套路径句柄不能传给修改工具。动态块、外参、裁剪块及不支持几何明确报错；allow_partial=true时返回errors及complete=false，不得用于完整数量/面积结论。fields可减少属性读取，region为包围盒相交筛选，不裁剪几何。圆/圆弧/多段线限平行WCS XY平面；直线另返端点Z。仅保留最近一次快照；最多100000行、200000次遍历或25秒，超限明确拒绝
 entity_delete_many|d|按句柄列表批量删除实体|可能删除多对象；先核对目标并使用事务
 selection_get|r|读取用户已预选的实体|仅 COM；依赖 PICKFIRST 和当前预选，不会主动等待点选
 entity_get_xdata|r|读取实体的扩展数据 XDATA|按应用名返回，未附加的应用可能不存在
@@ -90,7 +90,7 @@ analysis_entity_stats|r|按实体类型和图层统计数量|COM统计活动布�
 analysis_find_in_region|r|查询矩形内及穿过矩形的实体|交叉选择；反向角点会归一化，不创建图形
 analysis_measure_distance|r|计算输入两点间的二维距离|只计算参数坐标，不读取图纸中对象
 analysis_measure_area|r|按输入顶点计算多边形面积和周长|不是测量已有实体；曲边须传 bulge，已有对象用 analysis_measure_entity
-analysis_measure_entity|r|读取已有面域或曲线的面积与周长|LINE/TEXT/INSERT不提供面积，会拒绝；使用返回的exact/assumed_closed等字段判断精度
+analysis_measure_entity|r|读取已有对象面积、周长及填充边界数量|LINE/TEXT/INSERT无面积会拒绝。HATCH的loop_count读取真实NumberOfLoops；读取失败或不适用为null，不假定为1。面积/周长读回保留6位小数；exact表示原生几何计算方式，不表示未经舍入。loop_count不代表孔洞数量或拓扑检查通过
 analysis_bounding_box|r|逐实体计算模型空间的包围盒|COM不读Extmin；包含隐藏层；无界/不可读实体列入skipped，须检查complete；空图min/max为null
 analysis_select_by_layer|r|查询指定图层上的实体|COM全选过滤可跨布局；按字面图层名匹配，空层返回空列表
 analysis_select_by_type|r|查询指定类型的实体|COM读取活动布局，类型按ActiveX名称匹配；不展开块
@@ -104,7 +104,7 @@ validation_check|r|检查空图层、零长实体等图纸问题|返回 ok=false
 view_zoom_extents|w|缩放视图以显示图纸整体范围|只改变显示范围，异常远处实体会影响结果
 view_zoom_window|w|缩放视图显示指定矩形范围|不裁剪、不删除范围外实体
 view_screenshot|r|截取当前 CAD 视图画面|COM 是窗口截图；overlay_handles 不受支持；文件预览可能受加密影响
-view_zoom_and_screenshot|w|先缩放视图再截图|会改变当前视图，不是纯只读截图
+view_zoom_and_screenshot|w|缩放、刷新并核对视图后截图，可恢复原视图|COM请求刷新并等待连续窗口画面稳定，核对文档/视图未变；超时拒绝返回截图。返回图片与document/view/render_status等元数据；stable_window_capture表示窗口画面稳定，仍需视觉核对内容。restore_view默认false；true仅限无透视无扭转、UCS未旋转的俯视图，截图后恢复并读回核对；外部切图/改视图时不覆盖。窗口坐标须全部提供或全部省略，省略缩放全图。只改变视图，不编辑实体
 transaction_begin|w|建立后续操作的撤销检查点|COM 使用 Undo Mark，不等同数据库级隔离事务
 transaction_commit|w|结束当前事务检查点并保留修改|不等于保存 DWG 到磁盘
 transaction_rollback|d|回退到当前事务的开始状态|可撤销期间其他操作；COM 依赖撤销历史

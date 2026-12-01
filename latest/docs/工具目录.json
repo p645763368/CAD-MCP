@@ -321,7 +321,7 @@
   },
   {
     "name": "analysis_measure_entity",
-    "description": "读取已有面域或曲线的面积与周长。\n限制/副作用：LINE/TEXT/INSERT不提供面积，会拒绝；使用返回的exact/assumed_closed等字段判断精度。\n风险：只读查询，不写入图形或输出文件。\n检索：analysis measure entity。",
+    "description": "读取已有对象面积、周长及填充边界数量。\n限制/副作用：LINE/TEXT/INSERT无面积会拒绝。HATCH的loop_count读取真实NumberOfLoops；读取失败或不适用为null，不假定为1。面积/周长读回保留6位小数；exact表示原生几何计算方式，不表示未经舍入。loop_count不代表孔洞数量或拓扑检查通过。\n风险：只读查询，不写入图形或输出文件。\n检索：analysis measure entity。",
     "parameters": {
       "additionalProperties": false,
       "properties": {
@@ -342,7 +342,7 @@
     },
     "meta": {
       "cad": {
-        "summary": "读取已有面域或曲线的面积与周长",
+        "summary": "读取已有对象面积、周长及填充边界数量",
         "cost": "read",
         "acad": [
           "AREA",
@@ -361,7 +361,7 @@
           "how long is this polyline",
           "measure the part i just drew"
         ],
-        "limits": "限制/副作用：LINE/TEXT/INSERT不提供面积，会拒绝；使用返回的exact/assumed_closed等字段判断精度。",
+        "limits": "限制/副作用：LINE/TEXT/INSERT无面积会拒绝。HATCH的loop_count读取真实NumberOfLoops；读取失败或不适用为null，不假定为1。面积/周长读回保留6位小数；exact表示原生几何计算方式，不表示未经舍入。loop_count不代表孔洞数量或拓扑检查通过。",
         "risk": "read",
         "reviewed_backend": "com",
         "catalog_revision": "2026-11-27.zh-review1",
@@ -370,7 +370,7 @@
           "测量现有闭合多段线面积",
           "读取闭合轮廓周长",
           "读取图形周长",
-          "读取已有面域或曲线的面积与周长"
+          "读取已有对象面积、周长及填充边界数量"
         ],
         "search_terms_en": "Area and perimeter of an existing entity, by handle."
       }
@@ -8143,12 +8143,12 @@
   },
   {
     "name": "entity_create_hatch",
-    "description": "在给定多边形内创建填充。\n限制/副作用：输入闭合轮廓点，不自动推断墙体边界。\n风险：创建/修改实体、图纸设置或交互状态；先确认活动文档。\n检索：entity create hatch。\nCOM新增图形进入活动布局；坐标仍按WCS，长度按图纸单位。",
+    "description": "按边界创建图案填充或指定实际线距的斜线填充。\n限制/副作用：现有pattern/scale保留倍率含义。COM可指定pattern=USER、spacing_mm和angle，按INSUNITS或model_units换算实际间距；USER为单向平行线，angle为实际角度，scale须为1。未知单位拒绝，不改图纸单位。边界由用户提供，不自动推断外墙或扣减；内边界用hatch_add_boundary。\n风险：创建/修改实体、图纸设置或交互状态；先确认活动文档。\n检索：entity create hatch。\nCOM新增图形进入活动布局；坐标仍按WCS，长度按图纸单位。",
     "parameters": {
       "additionalProperties": false,
       "properties": {
         "pattern": {
-          "description": "填充图案名称，如SOLID、ANSI31；hatch_edit传空字符串时保留原图案。",
+          "description": "图案名称，如SOLID、ANSI31；USER表示按spacing_mm创建单向平行线，仅COM支持。",
           "type": "string"
         },
         "boundary_points": {
@@ -8163,13 +8163,13 @@
         },
         "scale": {
           "default": 1.0,
-          "description": "比例参数；不同工具含义不同，必须遵循本字段的具体说明。Pattern scale factor [>0；默认=1.0]",
+          "description": "预定义图案倍率，不是物理间距；USER模式须为1，实际间距由spacing_mm指定。",
           "exclusiveMinimum": 0,
           "type": "number"
         },
         "angle": {
           "default": 0.0,
-          "description": "填充图案旋转角，单位度。",
+          "description": "角度，单位度：预定义图案为旋转角；USER模式为斜线的实际方向，45为45度。",
           "type": "number"
         },
         "layer": {
@@ -8195,6 +8195,37 @@
           ],
           "default": null,
           "description": "颜色值；通常为 ACI，具体例外见后文。ACI color code [默认=null]"
+        },
+        "spacing_mm": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "仅pattern=USER：单向平行线的实际间距，毫米，须为正数；不改图纸单位 [默认=null]"
+        },
+        "model_units": {
+          "anyOf": [
+            {
+              "enum": [
+                "mm",
+                "cm",
+                "m",
+                "inch",
+                "ft"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "仅间距模式：显式实际模型单位；省略读取INSUNITS [默认=null]"
         }
       },
       "required": [
@@ -8205,7 +8236,7 @@
     },
     "meta": {
       "cad": {
-        "summary": "在给定多边形内创建填充",
+        "summary": "按边界创建图案填充或指定实际线距的斜线填充",
         "cost": "mutate",
         "acad": [
           "HATCH",
@@ -8219,14 +8250,14 @@
           "shade an area",
           "ansi31"
         ],
-        "limits": "限制/副作用：输入闭合轮廓点，不自动推断墙体边界。\n\n\nCOM新增图形进入活动布局；坐标仍按WCS，长度按图纸单位。",
+        "limits": "限制/副作用：现有pattern/scale保留倍率含义。COM可指定pattern=USER、spacing_mm和angle，按INSUNITS或model_units换算实际间距；USER为单向平行线，angle为实际角度，scale须为1。未知单位拒绝，不改图纸单位。边界由用户提供，不自动推断外墙或扣减；内边界用hatch_add_boundary。\n\n\nCOM新增图形进入活动布局；坐标仍按WCS，长度按图纸单位。",
         "risk": "write",
         "reviewed_backend": "com",
         "catalog_revision": "2026-11-27.zh-review1",
         "zh_aliases": [
           "填充",
           "图案填充",
-          "在给定多边形内创建填充"
+          "按边界创建图案填充或指定实际线距的斜线填充"
         ],
         "search_terms_en": "Fill a closed boundary with a section pattern such as ANSI31 or SOLID."
       }
@@ -9693,7 +9724,7 @@
   },
   {
     "name": "entity_list",
-    "description": "分页列出活动布局中的实体。\n限制/副作用：COM按活动布局读取；仅compact=true报告total/truncated/next_offset；单页不代表全量。\n风险：只读查询，不写入图形或输出文件。\n检索：entity list。\n模型布局采用原生单次快照和分块回传，fields下推减少属性采集，compact不减少属性；count/total同一次快照，分页之间不是持续快照。纸布局保留原COM采集路径。",
+    "description": "分页读取图元，可只读展开块内几何并复用快照。\n限制/副作用：默认按活动布局分页。COM模型布局可用include_blocks/use_snapshot/region启用快照，固定返回紧凑结构及snapshot_token；后续分页保持相同筛选和字段。图纸修改、切换到其他图纸或5分钟后拒绝复用。静态块只读递归，WCS坐标，块定义只扫描一次；嵌套路径句柄不能传给修改工具。动态块、外参、裁剪块及不支持几何明确报错；allow_partial=true时返回errors及complete=false，不得用于完整数量/面积结论。fields可减少属性读取，region为包围盒相交筛选，不裁剪几何。圆/圆弧/多段线限平行WCS XY平面；直线另返端点Z。仅保留最近一次快照；最多100000行、200000次遍历或25秒，超限明确拒绝。\n风险：只读查询，不写入图形或输出文件。\n检索：entity list。\n默认分页保持原行为。include_blocks或use_snapshot启用可复用快照；返回snapshot_token。后续分页参数保持一致，图纸变化/切图/5分钟后快照拒绝。expanded路径句柄仅供只读，不能传修改工具。",
     "parameters": {
       "additionalProperties": false,
       "properties": {
@@ -9751,7 +9782,49 @@
         },
         "compact": {
           "default": false,
-          "description": "true返回紧凑字段/行结构，并包含total、truncated、next_offset等完整性字段；false返回普通对象列表。",
+          "description": "默认模式true返回紧凑结构，false返回对象列表；递归/快照模式固定返回紧凑结构和快照元数据。",
+          "type": "boolean"
+        },
+        "include_blocks": {
+          "default": false,
+          "description": "只读递归展开静态块，返回WCS几何；路径句柄不能用于修改。动态块、外参和裁剪块明确报告未读取 [默认=false]",
+          "type": "boolean"
+        },
+        "use_snapshot": {
+          "default": false,
+          "description": "建立可复用模型快照，offset从0开始；返回snapshot_token供后续分页 [默认=false]",
+          "type": "boolean"
+        },
+        "snapshot_token": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "后续分页复用的快照标识；其余筛选/字段/include_blocks参数须相同，图纸改变后拒绝 [默认=null]"
+        },
+        "region": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "快照模式WCS包围盒筛选[xmin,ymin,xmax,ymax]；与对象包围盒相交，不裁剪几何 [默认=null]"
+        },
+        "allow_partial": {
+          "default": false,
+          "description": "快照模式：允许返回已读取记录及errors；complete=false时不得当作全量 [默认=false]",
           "type": "boolean"
         }
       },
@@ -9759,7 +9832,7 @@
     },
     "meta": {
       "cad": {
-        "summary": "分页列出活动布局中的实体",
+        "summary": "分页读取图元，可只读展开块内几何并复用快照",
         "cost": "read",
         "acad": [],
         "synonyms": [
@@ -9768,12 +9841,12 @@
           "browse the objects",
           "all the handles"
         ],
-        "limits": "限制/副作用：COM按活动布局读取；仅compact=true报告total/truncated/next_offset；单页不代表全量。\n\n\n模型布局采用原生单次快照和分块回传，fields下推减少属性采集，compact不减少属性；count/total同一次快照，分页之间不是持续快照。纸布局保留原COM采集路径。",
+        "limits": "限制/副作用：默认按活动布局分页。COM模型布局可用include_blocks/use_snapshot/region启用快照，固定返回紧凑结构及snapshot_token；后续分页保持相同筛选和字段。图纸修改、切换到其他图纸或5分钟后拒绝复用。静态块只读递归，WCS坐标，块定义只扫描一次；嵌套路径句柄不能传给修改工具。动态块、外参、裁剪块及不支持几何明确报错；allow_partial=true时返回errors及complete=false，不得用于完整数量/面积结论。fields可减少属性读取，region为包围盒相交筛选，不裁剪几何。圆/圆弧/多段线限平行WCS XY平面；直线另返端点Z。仅保留最近一次快照；最多100000行、200000次遍历或25秒，超限明确拒绝。\n\n\n默认分页保持原行为。include_blocks或use_snapshot启用可复用快照；返回snapshot_token。后续分页参数保持一致，图纸变化/切图/5分钟后快照拒绝。expanded路径句柄仅供只读，不能传修改工具。",
         "risk": "read",
         "reviewed_backend": "com",
         "catalog_revision": "2026-11-27.zh-review1",
         "zh_aliases": [
-          "分页列出活动布局中的实体"
+          "分页读取图元，可只读展开块内几何并复用快照"
         ],
         "search_terms_en": "Browse the drawing's entities and their handles, filtered by type or layer."
       }
@@ -16023,7 +16096,7 @@
   },
   {
     "name": "view_zoom_and_screenshot",
-    "description": "先缩放视图再截图。\n限制/副作用：会改变当前视图，不是纯只读截图。\n风险：创建/修改实体、图纸设置或交互状态；先确认活动文档。\n检索：view zoom and screenshot。",
+    "description": "缩放、刷新并核对视图后截图，可恢复原视图。\n限制/副作用：COM请求刷新并等待连续窗口画面稳定，核对文档/视图未变；超时拒绝返回截图。返回图片与document/view/render_status等元数据；stable_window_capture表示窗口画面稳定，仍需视觉核对内容。restore_view默认false；true仅限无透视无扭转、UCS未旋转的俯视图，截图后恢复并读回核对；外部切图/改视图时不覆盖。窗口坐标须全部提供或全部省略，省略缩放全图。只改变视图，不编辑实体。\n风险：创建/修改实体、图纸设置或交互状态；先确认活动文档。\n检索：view zoom and screenshot。",
     "parameters": {
       "additionalProperties": false,
       "properties": {
@@ -16074,13 +16147,18 @@
           ],
           "default": null,
           "description": "第二点Y坐标。Optional: zoom to window corner Y2 [默认=null]"
+        },
+        "restore_view": {
+          "default": false,
+          "description": "截图后恢复原视图；COM仅支持无透视无扭转且UCS未旋转的俯视图，外部切图/视图变化时不覆盖 [默认=false]",
+          "type": "boolean"
         }
       },
       "type": "object"
     },
     "meta": {
       "cad": {
-        "summary": "先缩放视图再截图",
+        "summary": "缩放、刷新并核对视图后截图，可恢复原视图",
         "cost": "mutate",
         "acad": [
           "ZOOM"
@@ -16091,7 +16169,7 @@
           "fit and screenshot",
           "visual check"
         ],
-        "limits": "限制/副作用：会改变当前视图，不是纯只读截图。",
+        "limits": "限制/副作用：COM请求刷新并等待连续窗口画面稳定，核对文档/视图未变；超时拒绝返回截图。返回图片与document/view/render_status等元数据；stable_window_capture表示窗口画面稳定，仍需视觉核对内容。restore_view默认false；true仅限无透视无扭转、UCS未旋转的俯视图，截图后恢复并读回核对；外部切图/改视图时不覆盖。窗口坐标须全部提供或全部省略，省略缩放全图。只改变视图，不编辑实体。",
         "risk": "write",
         "reviewed_backend": "com",
         "catalog_revision": "2026-11-27.zh-review1",
@@ -16099,7 +16177,7 @@
           "缩放并截图",
           "调整显示范围并截图",
           "放大后截图",
-          "先缩放视图再截图"
+          "缩放、刷新并核对视图后截图，可恢复原视图"
         ],
         "search_terms_en": "Fit the drawing on screen, then capture it: the quickest visual check."
       }

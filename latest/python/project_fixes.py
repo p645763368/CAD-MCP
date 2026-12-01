@@ -4,47 +4,58 @@ from typing import Annotated,Literal
 from fastmcp import Context
 import json,time,uuid,math,functools,inspect
 from cad_mcp_paths import native_dll
-DLL = native_dll('CadMcpProjectFix2026')
+DLL = native_dll('CadMcpProjectFix2026V4')
 UNITS={1:('inch',25.4),2:('ft',304.8),4:('mm',1.),5:('cm',10.),6:('m',1000.)}
 FACTORS={name:mm for name,mm in UNITS.values()}
 
 def dispatch(op,**args):
  from backends import com_backend as com
- doc=com._acad_doc();identity=str(doc.FullName or doc.Name)
+ read=lambda fn:com._wait_out_rejected_call(fn,budget_s=3.0,first_pause_s=.03)
+ doc=read(com._acad_doc);identity=read(lambda:str(doc.FullName or doc.Name))
  if int(doc.GetVariable('CMDACTIVE')):raise RuntimeError('AutoCAD命令未结束')
- saved=doc.GetVariable('USERS5');filedia=doc.GetVariable('FILEDIA')
+ saved=doc.GetVariable('USERS5');filedia=doc.GetVariable('FILEDIA');cmdecho=doc.GetVariable('CMDECHO')
  try:
-  doc.SetVariable('FILEDIA',0)
+  doc.SetVariable('FILEDIA',0);doc.SetVariable('CMDECHO',0)
   def invoke(expr):
-   if str(com._acad_doc().FullName or com._acad_doc().Name)!=identity:raise RuntimeError('Active document changed')
+   if read(lambda:str(com._acad_doc().FullName or com._acad_doc().Name))!=identity:raise RuntimeError('Active document changed')
    marker='PROJECT_PENDING_'+uuid.uuid4().hex;doc.SetVariable('USERS5',marker)
-   doc.SendCommand('(setvar "USERS5" '+expr+')\n');end=time.monotonic()+15
+   doc.SendCommand('(progn (setvar "USERS5" '+expr+') (princ))\n');end=time.monotonic()+15
    while time.monotonic()<end:
-    result=str(doc.GetVariable('USERS5'))
+    result=read(lambda:str(doc.GetVariable('USERS5')))
     if result!=marker:return result
     time.sleep(.02)
    raise RuntimeError('Native timeout; inspect CAD before retrying')
-  if invoke('(if (member "MCPPROJECTFIX2026" (atoms-family 1)) "loaded" "missing")')!='loaded':
+  if invoke('(if (member "MCPPROJECTFIX2026V4" (atoms-family 1)) "loaded" "missing")')!='loaded':
    if not DLL.is_file():raise RuntimeError('Missing project fix DLL')
    doc.SendCommand('(command "_.NETLOAD" '+json.dumps(str(DLL).replace('\\','/'))+')\n')
-   raise RuntimeError('已请求加载CadMcpProjectFix2026.dll；确认加载一次后重试。尚未派发操作。')
+   raise RuntimeError('已请求加载CadMcpProjectFix2026V4.dll；确认加载一次后重试。尚未派发操作。')
   def request(op,args):
    payload=json.dumps({'op':op,'document':identity,**args},ensure_ascii=True,separators=(',',':'))
    if len(payload)>24000:raise ValueError('Request too large')
-   r=json.loads(invoke('(car (MCPPROJECTFIX2026 '+json.dumps(payload)+'))'))
+   r=json.loads(invoke('(car (MCPPROJECTFIX2026V4 '+json.dumps(payload)+'))'))
    if not r.get('ok'):raise ValueError(r.get('error','Native failure'))
    return r
   r=request(op,args)
   if 'token' in r:
    text=r['data'];token=r['token'];length=r['length']
    while len(text)<length:
-    part=request('chunk',{'token':token,'offset':len(text)})
-    if part['offset']!=len(text) or not part['data']:raise ValueError('Invalid snapshot chunk')
-    text+=part['data']
+    # The V4 native bridge emits 64k chunks. Fetch up to four immutable
+    # chunks in one read-only invocation instead of a COM round trip each.
+    offsets=list(range(len(text),length,64000))[:4]
+    expressions=[]
+    for offset in offsets:
+     payload=json.dumps({'op':'chunk','document':identity,'token':token,'offset':offset},ensure_ascii=True,separators=(',',':'))
+     expressions.append('(car (MCPPROJECTFIX2026V4 '+json.dumps(payload)+'))')
+    response=invoke('(strcat '+ ' "\\n" '.join(expressions)+')')
+    parts=[json.loads(line) for line in response.splitlines()]
+    if len(parts)!=len(offsets):raise ValueError('Invalid snapshot chunk batch')
+    for part in parts:
+     if not part.get('ok') or part['offset']!=len(text) or not part['data']:raise ValueError('Invalid snapshot chunk')
+     text+=part['data']
    r=json.loads(text)
   return r
  finally:
-  doc.SetVariable('FILEDIA',filedia);doc.SetVariable('USERS5',saved)
+  doc.SetVariable('FILEDIA',filedia);doc.SetVariable('USERS5',saved);doc.SetVariable('CMDECHO',cmdecho)
 
 def context(model_units=None,reference_length=None,reference_mm=None):
  from backends import com_backend as com
@@ -78,6 +89,11 @@ def install_backend():
    rows=await old_entities(self,type_filter,layer_filter,limit,offset) if limit else []
    return {'ok':True,'rows':[asdict(x) for x in rows],'total':await old_count(self,type_filter,layer_filter),'errors':[],'snapshot':False}
   return await self._run(dispatch,'entities',type_filter=type_filter,layer_filter=layer_filter,limit=limit,offset=offset,fields=fields)
+ async def snapshot(self,type_filter=None,layer_filter=None,limit=100,offset=0,fields=None,include_blocks=False,snapshot_token=None,region=None):
+  if not await self._run(lambda:bool(com._acad_doc().ActiveLayout.ModelType)):
+   raise ValueError('块内读取/快照目前只支持模型布局')
+  return await self._run(dispatch,'entity_snapshot',type_filter=type_filter,layer_filter=layer_filter,limit=limit,offset=offset,fields=fields,include_blocks=include_blocks,snapshot_token=snapshot_token,region=region)
+ cls.entity_snapshot=snapshot
  async def entities(self,type_filter=None,layer_filter=None,limit=200,offset=0):
   r=await page(self,type_filter,layer_filter,limit,offset)
   if r['errors']:raise ValueError('原生实体属性读取不完整: '+str(r['errors']))
@@ -157,7 +173,7 @@ def register(s):
     return wrapped
    t.fn=guard(fn,sig);t.description+='\n单位前置检查：当前仅毫米模型；其他/未知单位在执行前明确拒绝，不能只改INSUNITS冒充几何换算。'
   if t.name=='entity_list':
-   t.description+='\n模型布局采用原生单次快照和分块回传，fields下推减少属性采集，compact不减少属性；count/total同一次快照，分页之间不是持续快照。纸布局保留原COM采集路径。'
+   t.description+='\n默认分页保持原行为。include_blocks或use_snapshot启用可复用快照；返回snapshot_token。后续分页参数保持一致，图纸变化/切图/5分钟后快照拒绝。expanded路径句柄仅供只读，不能传修改工具。'
   if t.name=='viewport_list':t.description+='\nCOM原生Layout.GetViewports识别is_main；id可为非活动编号且重开会变，持久定位用handle。'
   if t.name=='arch_rooms_detect':
    t.description+='\n单位适配：读取INSUNITS，坐标/area保持图纸单位及其平方，area_m2按实际单位换算；min_area仍为mm²、tol仍为mm。未知单位拒绝；非毫米图中的旧ACADMCP_ARCH记录无单位标记，明确拒绝猜测。外来直线闭合区域不等于法定建筑面积。'
