@@ -39,7 +39,7 @@ entity_copy|w|复制已有实体并偏移新副本|保留原对象，返回新�
 entity_rotate|w|绕基点旋转已有实体|修改原对象；angle_deg 为度
 entity_scale|w|绕基点等比缩放已有实体|factor 为比例因子，不是最终尺寸
 entity_mirror|d|沿两点确定的轴镜像实体|delete_original=true 会删除原对象；返回镜像副本
-entity_offset|w|按距离生成平行或同心偏移副本|支持对象受后端限制；可用 side_x/y 指定侧向
+entity_offset|w|按距离外扩、内缩或侧向偏移，并返回全部轮廓|保留源对象，返回全部原生结果handles/entities/count/split；单结果兼容顶层handle，多结果或消失时handle=null，后续使用handles。COM的direction=outward/inward限平行WCS XY的闭合二维多段线或圆，通过曲线采样包含关系核验方向，原生结果保留圆弧。signed保留CAD符号，不承诺内外方向。侧向点对闭环按包含关系、开曲线按到实际曲线距离选侧，等距拒绝。指定direction或侧向点时distance须正数且不能混用。距离/坐标为图纸单位。分裂保留全部分支；内缩圆消失返回count=0/status=collapsed；其他无有效结果、自交或重叠候选拒绝并清理本次临时曲线，清理失败报告句柄。ezdxf仅原有直线/圆signed模式。
 entity_trim|d|用裁剪对象修剪目标并保留指定侧|COM仅支持平行XY的LINE目标；同空间LINE/ARC/CIRCLE/二维POLYLINE切割；使用真实交点，不隐式延长，保留点须在目标上
 entity_extend|w|把直线端点延伸到边界线段|COM仅活动布局同高XY平面LINE对；不延长边界；无外部交点或选反端点时拒绝；直接COM写入并读回
 entity_fillet|d|在两条直线之间创建圆角或尖角|COM仅活动布局内同高XY平面LINE+LINE；远端定侧、等距取EndPoint；不调用交互命令；半径0仅trim=true
@@ -95,7 +95,7 @@ analysis_bounding_box|r|逐实体计算模型空间的包围盒|COM不读Extmin�
 analysis_select_by_layer|r|查询指定图层上的实体|COM全选过滤可跨布局；按字面图层名匹配，空层返回空列表
 analysis_select_by_type|r|查询指定类型的实体|COM读取活动布局，类型按ActiveX名称匹配；不展开块
 analysis_layer_stats|r|统计各图层的实体数量及类型|COM统计活动布局中最多50000个可读取实体，不是所有布局的保证全量统计
-cad_batch|d|顺序批量执行工具并处理步骤依赖|dry_run 可预检；回滚保证依后端，不能假定所有步骤均原子
+cad_batch|d|预检后按依赖批量执行，遇错停止并保留全部结果句柄|按steps顺序执行，bind命名结果，后续可用$name、$name.field、$name.list.0引用。dry_run=true仅参数预检。实际执行前检查已映射的建筑/读取原生模块；缺失时只请求加载，executed=0，加载后重试。stop默认首个运行错误后跳过余下步骤；continue继续；rollback尝试回退，保证见atomicity。简要输出保留多结果handles/count/split。只读检查返回ok=false表示发现问题，需调用者判断是否允许后续修改；不会自动充当业务验收门槛。
 entity_batch_create|w|批量创建基础实体|输入为带 type 的图元规格列表；不保证整批原子性
 entity_batch_modify|d|批量移动、旋转、缩放、删改实体|允许 delete；操作类型有限，复杂顺序用 cad_batch
 template_apply_layers|w|应用预置图层集合|创建或配置图层，不创建整张模板图纸
@@ -114,7 +114,7 @@ system_get_variable|r|读取一个 AutoCAD 系统变量|区分图纸级与应用
 system_set_variable|w|设置一个 AutoCAD 系统变量|可能影响当前图纸或应用全局行为
 drawing_settings|w|读取或修改常用图纸设置|settings 省略为读取；给值会修改，风险按可写分支标记
 system_run_command|d|向 AutoCAD 发送原生命令|任意操作入口，可能修改或删除；命令审查与执行状态限制仍适用
-system_run_lisp|d|执行受审查的AutoLISP表达式|可修改/删除几何或系统变量；当前COM用USERS1传结果，可能覆盖其原值
+system_run_lisp|d|执行AutoLISP并核对本次请求结果|执行受安全审查的AutoLISP表达式，仅COM。检查括号和字符串完整性、命令空闲状态；通过唯一请求标识及完成标记读取结果，捕获运行错误，区分正常nil和失败。恢复USERS1并读回核对。失败仍可能有部分修改；超时或结果不完整时状态未知，禁止自动重放。优先使用专用工具。
 system_about|r|读取版本、工具组和能力清单|以实际启用数和后端能力区分注册/可用
 gear_draw_helical_front_view|w|按模数齿数生成斜齿轮正视图|确定性齿形绘图；参数和适用标准需由任务提供
 gear_draw_spur_front_view|w|按模数齿数生成直齿轮正视图|生成二维图形；不代表机械强度校核
@@ -235,7 +235,7 @@ arch_catalogue_insert|w|插入目录中的家具或洁具块|目录名称必须�
 arch_grid|w|按轴线坐标生成轴网及编号|x_axes/y_axes 是位置数组；scale 为出图比例分母
 arch_symbol|w|绘制北箭头、剖切或标高等建筑符号|kind 决定 params 结构；不是自动标高测量
 arch_plan_from_spec|d|按规格生成墙门窗楼梯及标注平面|事务中绘制并可能更新已有墙网络；先核对规格和现有内容
-drawing_understand|r|分析已打开图纸的单位、图层、文字及几何分布|COM直接内存读取；指定DWG/DXF须已打开；不展开外参，read_metadata说明缺失
+drawing_understand|r|快速读取图纸概况，或按范围进行完整分析|默认detail=summary读取当前模型数量、类型、图层和声明单位，不推断实际单位、不识别房间或计算面积。full分析几何分布、文字和房间候选。当前COM模型复用原生快照，支持region/layer_filter/include_blocks；分页后核对图纸修订。完整模式最多补读500个复杂根对象，超限须缩小范围。默认读取不完整拒绝；allow_partial=true返回errors/complete=false，不能用于完整数量或面积结论。指定path需full且不能附加范围条件；COM目标须已打开，此分支沿用全面读取，大图可能较慢。图纸空间须先切模型使用快照。不修改或保存图形。
 drawing_diff|w|比较两图实体几何变化并可生成修订标记|COM路径读取已打开的内存版本；块定义内部不比较；markup会写入且受后端限制
 drawing_topology_check|r|检查管线网络的断头、近接和交叉|COM直接读取；默认需识别管线图层，否则显式传layers
 pipe_takeoff|d|按管线网络和可选布局统计管线长度|COM图纸须已打开；output可能覆盖文件；未经比例核对的示意线长不等于实长

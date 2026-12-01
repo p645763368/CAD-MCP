@@ -110,6 +110,8 @@ READPATH_KEYS={'path','reference','old_path','new_path','pid_path','layout_path'
 ARCH_SCALES={'arch_stair','arch_dimension_chains','arch_room','arch_schedule','arch_grid','arch_symbol'}
 
 ALIASES={
+'entity_offset':['外扩','内缩','外偏','内偏','轮廓偏移','偏移全部分支'],
+'cad_batch':['批量流程','依赖执行','遇错停止','批量偏移'],
 'analysis_measure_entity':['已有对象面积','测量现有闭合多段线面积','读取闭合轮廓周长','读取图形周长'],
 'analysis_measure_area':['按坐标算面积','顶点面积','多边形面积计算'],
 'boundary_trace':['自动识别封闭边界','拾取内部点生成边界','自动找轮廓','边界生成'],
@@ -117,7 +119,7 @@ ALIASES={
 'entity_create_revcloud':['画云线','修订云线','修改云线','云状线'],
 'entity_create_wipeout':['区域覆盖','遮挡底图','消隐遮罩','遮挡区域'],
 'entity_change_space':['模型转布局','布局转模型','图纸空间转模型空间','模型空间转图纸空间'],
-'drawing_understand':['读图','分析图纸','了解图纸内容','读取加密图纸'],
+'drawing_understand':['读图','分析图纸','了解图纸内容','快速概况','范围读图'],
 'drawing_diff':['对比两版图纸','版本差异','图纸比对','找出改动'],
 'drawing_topology_check':['检查断头线','查找管线缺口','检查网络连接','拓扑检查'],
 'pipe_takeoff':['统计管线长度','管道工程量','管线算量'],

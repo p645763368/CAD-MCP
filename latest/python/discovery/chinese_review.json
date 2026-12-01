@@ -246,7 +246,8 @@
       "on_error": "stop遇错停止并保留已执行结果；continue继续后续步骤；rollback尝试撤销到检查点。实际回滚范围见返回atomicity。",
       "verbose": "是否返回每一步的完整结果；false使用简要结果。"
     },
-    "summary": "顺序批量执行工具并处理步骤依赖"
+    "summary": "预检后按依赖批量执行，遇错停止并保留全部结果句柄",
+    "description": "按steps顺序执行，bind命名结果，后续可用$name、$name.field、$name.list.0引用。dry_run=true仅参数预检。实际执行前检查已映射的建筑/读取原生模块；缺失时只请求加载，executed=0，加载后重试。stop默认首个运行错误后跳过余下步骤；continue继续；rollback尝试回退，保证见atomicity。简要输出保留多结果handles/count/split。只读检查返回ok=false表示发现问题，需调用者判断是否允许后续修改；不会自动充当业务验收门槛。"
   },
   "centre_marks": {
     "parameters": {
@@ -734,12 +735,13 @@
   },
   "entity_offset": {
     "parameters": {
-      "distance": "偏移距离，图纸单位；正负方向受曲线方向及类型影响，指定侧向时同时提供side_x和side_y。",
-      "side_x": "偏移侧参考点WCS X坐标，与side_y一起提供。",
-      "side_y": "偏移侧参考点WCS Y坐标，与side_x一起提供。"
+      "distance": "非零有限距离，图纸单位；指定外扩/内缩或侧向点时须正数；signed无侧向点保留CAD正负号。",
+      "side_x": "侧向参考点WCS X；与side_y同时提供，不能位于源曲线上。",
+      "side_y": "侧向参考点WCS Y；与side_x同时提供。",
+      "direction": "signed按CAD符号；outward外扩；inward内缩。后两种仅COM闭合平面轮廓，不能同时给侧向点。"
     },
-    "description": "调用CAD Offset创建偏移副本并保留源对象；可指定侧向参考点，按候选包围盒中心选择较近一侧。复杂曲线产生多个偏移结果时仅保留首个，其余新结果删除；不能据此假定已得到全部分支。偏移距离和侧向坐标为图纸单位。",
-    "summary": "按距离生成平行或同心偏移副本"
+    "description": "保留源对象，返回全部原生结果handles/entities/count/split；单结果兼容顶层handle，多结果或消失时handle=null，后续使用handles。COM的direction=outward/inward限平行WCS XY的闭合二维多段线或圆，通过曲线采样包含关系核验方向，原生结果保留圆弧。signed保留CAD符号，不承诺内外方向。侧向点对闭环按包含关系、开曲线按到实际曲线距离选侧，等距拒绝。指定direction或侧向点时distance须正数且不能混用。距离/坐标为图纸单位。分裂保留全部分支；内缩圆消失返回count=0/status=collapsed；其他无有效结果、自交或重叠候选拒绝并清理本次临时曲线，清理失败报告句柄。ezdxf仅原有直线/圆signed模式。",
+    "summary": "按距离外扩、内缩或侧向偏移，并返回全部轮廓"
   },
   "entity_rotate": {
     "parameters": {
@@ -1119,9 +1121,10 @@
   },
   "system_run_lisp": {
     "parameters": {
-      "expression": "AutoLISP表达式字符串；受命令安全审查限制。"
+      "expression": "受安全审查的AutoLISP表达式；括号/字符串不完整在派发前拒绝。报错或超时后先检查CAD状态。"
     },
-    "summary": "执行受审查的AutoLISP表达式"
+    "summary": "执行AutoLISP并核对本次请求结果",
+    "description": "执行受安全审查的AutoLISP表达式，仅COM。检查括号和字符串完整性、命令空闲状态；通过唯一请求标识及完成标记读取结果，捕获运行错误，区分正常nil和失败。恢复USERS1并读回核对。失败仍可能有部分修改；超时或结果不完整时状态未知，禁止自动重放。优先使用专用工具。"
   },
   "system_set_variable": {
     "parameters": {
@@ -1610,7 +1613,16 @@
     "summary": "列出可用于新图纸的模板"
   },
   "drawing_understand": {
-    "summary": "分析已打开图纸的单位、图层、文字及几何分布"
+    "summary": "快速读取图纸概况，或按范围进行完整分析",
+    "description": "默认detail=summary读取当前模型数量、类型、图层和声明单位，不推断实际单位、不识别房间或计算面积。full分析几何分布、文字和房间候选。当前COM模型复用原生快照，支持region/layer_filter/include_blocks；分页后核对图纸修订。完整模式最多补读500个复杂根对象，超限须缩小范围。默认读取不完整拒绝；allow_partial=true返回errors/complete=false，不能用于完整数量或面积结论。指定path需full且不能附加范围条件；COM目标须已打开，此分支沿用全面读取，大图可能较慢。图纸空间须先切模型使用快照。不修改或保存图形。",
+    "parameters": {
+      "detail": "summary默认只查模型概况；full启用几何、文字和房间候选分析。",
+      "path": "null读取当前模型；指定路径须full且不带筛选，COM要求图纸已打开。",
+      "region": "WCS包围盒[xmin,ymin,xmax,ymax]，相交筛选，不裁剪实体。",
+      "layer_filter": "当前模型图层精确名称；null不限制。",
+      "include_blocks": "只读递归静态块；块内路径句柄不可用于修改。",
+      "allow_partial": "允许已读部分及遗漏；complete=false不能当作全量，默认false。"
+    }
   },
   "drawing_undo": {
     "summary": "撤销一步图纸历史并核验结果",

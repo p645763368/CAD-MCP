@@ -2314,11 +2314,31 @@ async def entity_offset(
     distance: Annotated[float, "Offset distance (positive = outward/right)"],
     side_x: Annotated[float | None, "X coordinate of a point on the offset side (optional)"] = None,
     side_y: Annotated[float | None, "Y coordinate of a point on the offset side (optional)"] = None,
+    direction: Annotated[Literal["signed", "outward", "inward"], "signed保留CAD距离符号；outward/inward用于闭合平面轮廓，distance须正数；不可同时给侧向点"] = "signed",
     ctx: Context = None,
 ) -> dict:
     """Create a parallel copy of a line, circle, or polyline at the given distance."""
-    result = await _backend(ctx).entity_offset(handle, distance, side_x, side_y)
-    return _dc(result)
+    import math
+    if not math.isfinite(distance) or distance == 0:
+        raise ValueError('distance须为非零有限数')
+    if (side_x is None) != (side_y is None):
+        raise ValueError('side_x/side_y必须同时提供')
+    if side_x is not None and (not all(math.isfinite(v) for v in [side_x,side_y]) or distance < 0):
+        raise ValueError('侧向点须有限且distance须正数')
+    if direction != 'signed' and (distance < 0 or side_x is not None):
+        raise ValueError('外扩/内缩需要正距离且不能附加侧向点')
+    b = _backend(ctx)
+    if direction != 'signed':
+        if not hasattr(b, 'entity_offset_directed'):
+            raise ValueError('显式外扩/内缩当前仅支持AutoCAD COM后端')
+        result = await b.entity_offset_directed(handle, distance, side_x, side_y, direction)
+    else:
+        result = await b.entity_offset(handle, distance, side_x, side_y)
+    row = _dc(result)
+    if 'handles' not in row:
+        row = {**row, 'entities': [row], 'handles': [row['handle']], 'count': 1, 'split': False,
+               'direction': direction, 'direction_verified': False, 'source_preserved': True, 'status': 'created'}
+    return row
 
 
 # ── corner operations (trim/extend/fillet/chamfer) ──────────────────────────
@@ -4284,6 +4304,8 @@ def _compact_batch_result(result: Any, verbose: bool) -> Any:
     """
     if verbose or not isinstance(result, dict):
         return result
+    if 'handles' in result:
+        return {k:result[k] for k in ['handle','handles','count','split','status','direction','direction_verified'] if k in result}
     handle = result.get("handle", _MISSING)
     if handle is _MISSING:
         return result
@@ -4546,6 +4568,12 @@ async def cad_batch(
         )
 
     backend = _backend(ctx)
+    if hasattr(type(backend), 'batch_native_preflight'):
+        native = await backend.batch_native_preflight([p['tool'] for p in plans])
+        if not native['ready']:
+            return {'ok':False, 'dry_run':False, 'steps':len(plans), 'executed':0,
+                    'succeeded':0, 'failed':0, 'skipped':len(plans), 'native_preflight':native,
+                    'results':[], 'atomicity':_batch_atomicity(mode=mode,guarantee='none',note='No batch step was executed.')}
     guarantee, note = "none", _BATCH_NO_CLAIM_NOTE.format(mode=mode)
     transaction = False
     before = None
@@ -10375,45 +10403,19 @@ async def arch_plan_from_spec(
     tags={"understand", "analysis", "query"},
 )
 async def drawing_understand(
-    path: Annotated[
-        str | None,
-        Field(
-            default=None,
-            description="DXF file to read (a DWG only on a live seat); omitted: the current "
-            "document.",
-        ),
-    ] = None,
+    path: Annotated[str | None, "已打开的DWG或DXF路径；null分析当前图纸；指定路径仅支持full且不能附加范围条件"] = None,
+    detail: Annotated[Literal["summary", "full"], "summary默认只读取模型空间数量、类型、图层及声明单位；full分析几何分布、文字及房间候选"] = "summary",
+    region: Annotated[list[float] | None, "当前模型WCS包围盒筛选[xmin,ymin,xmax,ymax]，不裁剪对象"] = None,
+    layer_filter: Annotated[str | None, "当前模型的图层名称筛选；null读取全部图层"] = None,
+    include_blocks: Annotated[bool, "当前模型只读展开静态块；动态块/外参等遗漏须显式处理"] = False,
+    allow_partial: Annotated[bool, "允许返回不完整分析及errors；完整面积/数量结论禁止使用此结果"] = False,
     ctx: Context = None,
 ) -> dict:
-    """One report on a drawing somebody else made, every claim with its evidence
-    and a confidence. Never modifies the drawing: a file is read as it is, and
-    the current document through a snapshot (headless: the document in memory;
-    live: a `Document.Export` DXF copy in a temporary folder, deleted after).
-    An xref's own entities are not read - the host drawing is.
+    """Read a lightweight inventory first, or explicitly request full analysis.
 
-    - `units`: `$INSUNITS` as declared against the unit the geometry implies
-      (text heights, wall thickness, door swings, labelled room areas, overall
-      size - each item with its median and its value under every candidate
-      unit). A disagreement is a warning with the numbers, never a silent
-      correction.
-    - `extents`: declared, computed and robust boxes and the `outliers` that
-      stretch them, farthest first, by handle.
-    - `clusters`: separate bodies of model-space content (plan copies, sheets,
-      details), each with its box, entity count, commonest layers and tallest
-      labels.
-    - `layers`: entity count, drawn length (and metres in the inferred unit)
-      and the discipline / service each most likely carries - the vocabulary's
-      confidence (0.9) for a name keyword, 0.6 when most texts on the layer
-      agree, 0.4 when fewer do.
-    - `equipment_tags` (a tag found more than once is `ambiguous`), `rooms`
-      (room labels in five languages, each with the wall-layer face it sits in
-      and its measured area), `languages` (Latin / Turkish / Cyrillic character
-      classes), `blocks` (named / anonymous, kinds by name), `layouts`,
-      `title_block` and `warnings`.
-
-    Refused before anything is read: a `path` that does not exist, a DXF over
-    `MAX_DXF_BYTES` (the refusal names the size and the variable), and a file
-    the engine cannot parse (a DWG headlessly: ezdxf reads DXF only).
+    Current COM model uses a revision-checked native snapshot. Full analysis
+    supplements unsupported root objects through COM (at most 500). Named-path
+    full analysis keeps the existing already-open-document reader. Never saves.
     """
     import asyncio
 
@@ -10422,6 +10424,22 @@ async def drawing_understand(
     from engineering.understand.describe import describe
     from engineering.understand.snapshot import take_snapshot
 
+    backend = _backend(ctx)
+    scoped = region is not None or layer_filter is not None or include_blocks
+    if path is not None and (detail != 'full' or scoped):
+        raise ValueError('指定path时需detail=full且不带范围条件；当前图纸快照请省略path')
+    if path is None and hasattr(backend, 'entity_snapshot'):
+        from engineering.understand.fast_read import read
+        snap = await read(backend, detail=detail, region=region, layer_filter=layer_filter,
+                          include_blocks=include_blocks, allow_partial=allow_partial)
+        if detail == 'summary':
+            return snap
+        started = __import__('time').perf_counter()
+        result = await asyncio.to_thread(describe, snap)
+        result['read_metadata'] = {**snap.read_metadata, 'analysis_seconds':__import__('time').perf_counter()-started}
+        return result
+    if scoped:
+        raise ValueError('范围筛选及块内分析目前需要AutoCAD COM模型快照')
     target = None
     if path:
         target = validate_path(path)
@@ -10432,6 +10450,12 @@ async def drawing_understand(
         snap = await take_snapshot(_backend(ctx), str(target) if target else None)
     except (ValueError, OSError, RuntimeError, DXFError) as exc:
         raise ToolError(str(exc)) from exc
+    if detail == 'summary':
+        from collections import Counter
+        return {'source':snap.source,'entities':len(snap.records),'insunits':snap.insunits,
+                'entity_types':dict(Counter(r.type for r in snap.records)),
+                'layers':dict(Counter(r.layer for r in snap.records)),
+                'read_metadata':snap.read_metadata,'analysis_skipped':['room_faces','area','unit_inference']}
     result = await asyncio.to_thread(describe, snap)
     result["read_metadata"] = snap.read_metadata
     return result

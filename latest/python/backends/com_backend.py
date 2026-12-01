@@ -5384,61 +5384,12 @@ class ComBackend(AutoCADBackend):
 
         return await self._run(_sync)
 
-    async def entity_offset(
-        self,
-        handle,
-        distance,
-        side_x=None,
-        side_y=None,
-    ) -> EntityInfo:
-        def _sync():
-            doc = _acad_doc()
-            ent = doc.HandleToObject(handle)
+    async def entity_offset(self, handle, distance, side_x=None, side_y=None):
+        return await self.entity_offset_directed(handle, distance, side_x, side_y, 'signed')
 
-            def _as_list(res):
-                # Offset returns a variant array of entities (1 for line/arc/circle).
-                try:
-                    return [res[i] for i in range(len(res))]
-                except TypeError:
-                    return [res]
-
-            def _center(e):
-                bb_min, bb_max = e.GetBoundingBox()
-                return ((bb_min[0] + bb_max[0]) / 2.0, (bb_min[1] + bb_max[1]) / 2.0)
-
-            d = float(distance)
-            # R13: honor side_x/side_y so positive distance means the same side as
-            # ezdxf. Offset both ways, keep the copy nearest the side point, delete
-            # the rest (also fixes the orphan-extras leak, NEW-com-offset-orphan).
-            if side_x is not None and side_y is not None and abs(d) > 1e-12:
-                sx, sy = float(side_x), float(side_y)
-                pos = _as_list(ent.Offset(abs(d)))
-                neg = _as_list(ent.Offset(-abs(d)))
-
-                def _sq_dist(e):
-                    cx, cy = _center(e)
-                    return (cx - sx) ** 2 + (cy - sy) ** 2
-
-                if _sq_dist(pos[0]) <= _sq_dist(neg[0]):
-                    keep, drop = pos, neg
-                else:
-                    keep, drop = neg, pos
-                for extra in drop + keep[1:]:
-                    try:
-                        extra.Delete()
-                    except Exception:
-                        pass
-                return _entity_info(keep[0])
-
-            result = _as_list(ent.Offset(d))
-            for extra in result[1:]:
-                try:
-                    extra.Delete()
-                except Exception:
-                    pass
-            return _entity_info(result[0])
-
-        return await self._run(_sync)
+    async def entity_offset_directed(self, handle, distance, side_x=None, side_y=None, direction='signed'):
+        from backends.offset_geometry import offset
+        return await self._run(lambda: offset(_acad_doc(), handle, distance, side_x, side_y, direction, _entity_info))
 
     async def entity_delete(self, handle) -> dict:
         def _sync():
@@ -7156,35 +7107,13 @@ class ComBackend(AutoCADBackend):
 
         return await self._run(_sync)
 
-    async def system_run_lisp(self, expression) -> dict:
-        def _sync():
-            doc = _acad_doc()
-            # R23: refuse to send while a command/prompt is active (raw SendCommand
-            # of a prompting form would deadlock the single STA thread). CMDACTIVE
-            # is a document sysvar; read through the Application (which has no
-            # GetVariable) this guard never fired.
-            if int(doc.GetVariable("CMDACTIVE")):
-                raise RuntimeError(
-                    "AutoCAD has an active command/prompt (CMDACTIVE). "
-                    "Press ESC in AutoCAD and retry."
-                )
-            # N6: SendCommand is void-returning, so the value can't be read from its
-            # return. Stash it in USERS1 and read it back after the form completes
-            # (CMDACTIVE-polled by _safe_send_command).
-            wrapped = f'(vl-load-com)(setvar "USERS1" (vl-princ-to-string (progn {expression})))'
-            self._safe_send_command(doc, wrapped, track_entities=False)
-            try:
-                result = doc.GetVariable("USERS1")
-            except Exception as exc:  # optional read: the expression already ran
-                log.debug("doc.GetVariable(USERS1) failed, reporting nil: %s", exc)
-                result = None
-            return {
-                "ok": True,
-                "expression": expression,
-                "result": str(result) if result not in (None, "") else "nil",
-            }
+    async def batch_native_preflight(self, names):
+        from backends.batch_preflight import check
+        return await self._run(check, names)
 
-        return await self._run(_sync)
+    async def system_run_lisp(self, expression) -> dict:
+        from backends.lisp_transport import run_lisp
+        return await self._run(lambda: run_lisp(_acad_doc(), expression, _acad_doc))
 
     # ── styles (track E) ─────────────────────────────────────────────────────
     #

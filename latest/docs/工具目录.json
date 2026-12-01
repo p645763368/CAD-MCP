@@ -3221,7 +3221,7 @@
   },
   {
     "name": "cad_batch",
-    "description": "顺序批量执行工具并处理步骤依赖。\n限制/副作用：dry_run 可预检；回滚保证依后端，不能假定所有步骤均原子。\n风险：可能删除/替换对象、覆盖文件或执行高影响操作；按可选参数的最高风险标记。\n检索：cad batch。",
+    "description": "按steps顺序执行，bind命名结果，后续可用$name、$name.field、$name.list.0引用。dry_run=true仅参数预检。实际执行前检查已映射的建筑/读取原生模块；缺失时只请求加载，executed=0，加载后重试。stop默认首个运行错误后跳过余下步骤；continue继续；rollback尝试回退，保证见atomicity。简要输出保留多结果handles/count/split。只读检查返回ok=false表示发现问题，需调用者判断是否允许后续修改；不会自动充当业务验收门槛。",
     "parameters": {
       "additionalProperties": false,
       "properties": {
@@ -3256,7 +3256,7 @@
     },
     "meta": {
       "cad": {
-        "summary": "顺序批量执行工具并处理步骤依赖",
+        "summary": "预检后按依赖批量执行，遇错停止并保留全部结果句柄",
         "cost": "destructive",
         "acad": [],
         "synonyms": [
@@ -3267,12 +3267,16 @@
           "one round trip",
           "macro"
         ],
-        "limits": "限制/副作用：dry_run 可预检；回滚保证依后端，不能假定所有步骤均原子。",
+        "limits": "按steps顺序执行，bind命名结果，后续可用$name、$name.field、$name.list.0引用。dry_run=true仅参数预检。实际执行前检查已映射的建筑/读取原生模块；缺失时只请求加载，executed=0，加载后重试。stop默认首个运行错误后跳过余下步骤；continue继续；rollback尝试回退，保证见atomicity。简要输出保留多结果handles/count/split。只读检查返回ok=false表示发现问题，需调用者判断是否允许后续修改；不会自动充当业务验收门槛。",
         "risk": "destructive",
         "reviewed_backend": "com",
         "catalog_revision": "2026-11-27.zh-review1",
         "zh_aliases": [
-          "顺序批量执行工具并处理步骤依赖"
+          "批量流程",
+          "依赖执行",
+          "遇错停止",
+          "批量偏移",
+          "预检后按依赖批量执行，遇错停止并保留全部结果句柄"
         ],
         "search_terms_en": "Run an ordered list of tool calls in one round trip, binding results between steps."
       }
@@ -7181,7 +7185,7 @@
   },
   {
     "name": "drawing_understand",
-    "description": "分析已打开图纸的单位、图层、文字及几何分布。\n限制/副作用：COM直接内存读取；指定DWG/DXF须已打开；不展开外参，read_metadata说明缺失。\n风险：只读查询，不写入图形或输出文件。\n检索：drawing understand。",
+    "description": "默认detail=summary读取当前模型数量、类型、图层和声明单位，不推断实际单位、不识别房间或计算面积。full分析几何分布、文字和房间候选。当前COM模型复用原生快照，支持region/layer_filter/include_blocks；分页后核对图纸修订。完整模式最多补读500个复杂根对象，超限须缩小范围。默认读取不完整拒绝；allow_partial=true返回errors/complete=false，不能用于完整数量或面积结论。指定path需full且不能附加范围条件；COM目标须已打开，此分支沿用全面读取，大图可能较慢。图纸空间须先切模型使用快照。不修改或保存图形。",
     "parameters": {
       "additionalProperties": false,
       "properties": {
@@ -7195,14 +7199,60 @@
             }
           ],
           "default": null,
-          "description": "COM：完整路径必须对应AutoCAD中已打开的DWG/DXF，读取包含未保存修改的内存状态；省略时按本工具约定读取当前文档。ezdxf：直接读取可读DXF文件。 [默认=null]"
+          "description": "null读取当前模型；指定路径须full且不带筛选，COM要求图纸已打开。"
+        },
+        "detail": {
+          "default": "summary",
+          "description": "summary默认只查模型概况；full启用几何、文字和房间候选分析。",
+          "enum": [
+            "summary",
+            "full"
+          ],
+          "type": "string"
+        },
+        "region": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "WCS包围盒[xmin,ymin,xmax,ymax]，相交筛选，不裁剪实体。"
+        },
+        "layer_filter": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "当前模型图层精确名称；null不限制。"
+        },
+        "include_blocks": {
+          "default": false,
+          "description": "只读递归静态块；块内路径句柄不可用于修改。",
+          "type": "boolean"
+        },
+        "allow_partial": {
+          "default": false,
+          "description": "允许已读部分及遗漏；complete=false不能当作全量，默认false。",
+          "type": "boolean"
         }
       },
       "type": "object"
     },
     "meta": {
       "cad": {
-        "summary": "分析已打开图纸的单位、图层、文字及几何分布",
+        "summary": "快速读取图纸概况，或按范围进行完整分析",
         "cost": "read",
         "acad": [],
         "synonyms": [
@@ -7235,7 +7285,7 @@
           "çizim birimi",
           "cizim birimi"
         ],
-        "limits": "限制/副作用：COM直接内存读取；指定DWG/DXF须已打开；不展开外参，read_metadata说明缺失。",
+        "limits": "默认detail=summary读取当前模型数量、类型、图层和声明单位，不推断实际单位、不识别房间或计算面积。full分析几何分布、文字和房间候选。当前COM模型复用原生快照，支持region/layer_filter/include_blocks；分页后核对图纸修订。完整模式最多补读500个复杂根对象，超限须缩小范围。默认读取不完整拒绝；allow_partial=true返回errors/complete=false，不能用于完整数量或面积结论。指定path需full且不能附加范围条件；COM目标须已打开，此分支沿用全面读取，大图可能较慢。图纸空间须先切模型使用快照。不修改或保存图形。",
         "risk": "read",
         "reviewed_backend": "com",
         "catalog_revision": "2026-11-27.zh-review1",
@@ -7243,8 +7293,9 @@
           "读图",
           "分析图纸",
           "了解图纸内容",
-          "读取加密图纸",
-          "分析已打开图纸的单位、图层、文字及几何分布"
+          "快速概况",
+          "范围读图",
+          "快速读取图纸概况，或按范围进行完整分析"
         ],
         "search_terms_en": "Read a foreign drawing: units, extents, clusters, layers, tags, rooms, languages."
       }
@@ -10116,7 +10167,7 @@
   },
   {
     "name": "entity_offset",
-    "description": "调用CAD Offset创建偏移副本并保留源对象；可指定侧向参考点，按候选包围盒中心选择较近一侧。复杂曲线产生多个偏移结果时仅保留首个，其余新结果删除；不能据此假定已得到全部分支。偏移距离和侧向坐标为图纸单位。",
+    "description": "保留源对象，返回全部原生结果handles/entities/count/split；单结果兼容顶层handle，多结果或消失时handle=null，后续使用handles。COM的direction=outward/inward限平行WCS XY的闭合二维多段线或圆，通过曲线采样包含关系核验方向，原生结果保留圆弧。signed保留CAD符号，不承诺内外方向。侧向点对闭环按包含关系、开曲线按到实际曲线距离选侧，等距拒绝。指定direction或侧向点时distance须正数且不能混用。距离/坐标为图纸单位。分裂保留全部分支；内缩圆消失返回count=0/status=collapsed；其他无有效结果、自交或重叠候选拒绝并清理本次临时曲线，清理失败报告句柄。ezdxf仅原有直线/圆signed模式。",
     "parameters": {
       "additionalProperties": false,
       "properties": {
@@ -10125,7 +10176,7 @@
           "type": "string"
         },
         "distance": {
-          "description": "偏移距离，图纸单位；正负方向受曲线方向及类型影响，指定侧向时同时提供side_x和side_y。",
+          "description": "非零有限距离，图纸单位；指定外扩/内缩或侧向点时须正数；signed无侧向点保留CAD正负号。",
           "type": "number"
         },
         "side_x": {
@@ -10138,7 +10189,7 @@
             }
           ],
           "default": null,
-          "description": "偏移侧参考点WCS X坐标，与side_y一起提供。"
+          "description": "侧向参考点WCS X；与side_y同时提供，不能位于源曲线上。"
         },
         "side_y": {
           "anyOf": [
@@ -10150,7 +10201,17 @@
             }
           ],
           "default": null,
-          "description": "偏移侧参考点WCS Y坐标，与side_x一起提供。"
+          "description": "侧向参考点WCS Y；与side_x同时提供。"
+        },
+        "direction": {
+          "default": "signed",
+          "description": "signed按CAD符号；outward外扩；inward内缩。后两种仅COM闭合平面轮廓，不能同时给侧向点。",
+          "enum": [
+            "signed",
+            "outward",
+            "inward"
+          ],
+          "type": "string"
         }
       },
       "required": [
@@ -10161,7 +10222,7 @@
     },
     "meta": {
       "cad": {
-        "summary": "按距离生成平行或同心偏移副本",
+        "summary": "按距离外扩、内缩或侧向偏移，并返回全部轮廓",
         "cost": "mutate",
         "acad": [
           "OFFSET"
@@ -10173,14 +10234,20 @@
           "concentric copy",
           "inset"
         ],
-        "limits": "调用CAD Offset创建偏移副本并保留源对象；可指定侧向参考点，按候选包围盒中心选择较近一侧。复杂曲线产生多个偏移结果时仅保留首个，其余新结果删除；不能据此假定已得到全部分支。偏移距离和侧向坐标为图纸单位。",
+        "limits": "保留源对象，返回全部原生结果handles/entities/count/split；单结果兼容顶层handle，多结果或消失时handle=null，后续使用handles。COM的direction=outward/inward限平行WCS XY的闭合二维多段线或圆，通过曲线采样包含关系核验方向，原生结果保留圆弧。signed保留CAD符号，不承诺内外方向。侧向点对闭环按包含关系、开曲线按到实际曲线距离选侧，等距拒绝。指定direction或侧向点时distance须正数且不能混用。距离/坐标为图纸单位。分裂保留全部分支；内缩圆消失返回count=0/status=collapsed；其他无有效结果、自交或重叠候选拒绝并清理本次临时曲线，清理失败报告句柄。ezdxf仅原有直线/圆signed模式。",
         "risk": "write",
         "reviewed_backend": "com",
         "catalog_revision": "2026-11-27.zh-review1",
         "zh_aliases": [
+          "外扩",
+          "内缩",
+          "外偏",
+          "内偏",
+          "轮廓偏移",
+          "偏移全部分支",
           "偏移",
           "偏移线",
-          "按距离生成平行或同心偏移副本"
+          "按距离外扩、内缩或侧向偏移，并返回全部轮廓"
         ],
         "search_terms_en": "Make a parallel copy of a line, circle or polyline at a set distance."
       }
@@ -14721,12 +14788,12 @@
   },
   {
     "name": "system_run_lisp",
-    "description": "执行受审查的AutoLISP表达式。\n限制/副作用：可修改/删除几何或系统变量；当前COM用USERS1传结果，可能覆盖其原值。\n风险：可能删除/替换对象、覆盖文件或执行高影响操作；按可选参数的最高风险标记。\n检索：system run lisp。",
+    "description": "执行受安全审查的AutoLISP表达式，仅COM。检查括号和字符串完整性、命令空闲状态；通过唯一请求标识及完成标记读取结果，捕获运行错误，区分正常nil和失败。恢复USERS1并读回核对。失败仍可能有部分修改；超时或结果不完整时状态未知，禁止自动重放。优先使用专用工具。",
     "parameters": {
       "additionalProperties": false,
       "properties": {
         "expression": {
-          "description": "AutoLISP表达式字符串；受命令安全审查限制。",
+          "description": "受安全审查的AutoLISP表达式；括号/字符串不完整在派发前拒绝。报错或超时后先检查CAD状态。",
           "type": "string"
         }
       },
@@ -14737,7 +14804,7 @@
     },
     "meta": {
       "cad": {
-        "summary": "执行受审查的AutoLISP表达式",
+        "summary": "执行AutoLISP并核对本次请求结果",
         "cost": "escape",
         "acad": [],
         "synonyms": [
@@ -14747,12 +14814,12 @@
           "vlisp",
           "script it"
         ],
-        "limits": "限制/副作用：可修改/删除几何或系统变量；当前COM用USERS1传结果，可能覆盖其原值。",
+        "limits": "执行受安全审查的AutoLISP表达式，仅COM。检查括号和字符串完整性、命令空闲状态；通过唯一请求标识及完成标记读取结果，捕获运行错误，区分正常nil和失败。恢复USERS1并读回核对。失败仍可能有部分修改；超时或结果不完整时状态未知，禁止自动重放。优先使用专用工具。",
         "risk": "destructive",
         "reviewed_backend": "com",
         "catalog_revision": "2026-11-27.zh-review1",
         "zh_aliases": [
-          "执行受审查的AutoLISP表达式"
+          "执行AutoLISP并核对本次请求结果"
         ],
         "search_terms_en": "Evaluate an AutoLISP expression inside AutoCAD (COM only)."
       }
