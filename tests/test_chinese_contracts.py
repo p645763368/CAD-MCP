@@ -18,7 +18,7 @@ class ChineseContracts(unittest.TestCase):
         cls.search = CadSearchTransform()
 
     def test_full_registry_and_chinese_parameter_coverage(self):
-        self.assertEqual(len(self.tools), 248)
+        self.assertEqual(len(self.tools), 253)
         self.assertEqual(set(self.by), set(PATCHES))
         for t in self.tools:
             self.assertRegex(t.description, r"[\u3400-\u9fff]")

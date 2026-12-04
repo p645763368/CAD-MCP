@@ -6,7 +6,7 @@ from cad_mcp_paths import native_dll
 from backends.lisp_transport import run_lisp
 
 ARCH = set('polyline_edit curve_split curve_join entity_stretch selection_polygon_exact layer_rename layer_merge dimension_edit dimension_arrange polyline_corner curve_trim curve_extend stretch_window entity_match_properties annotation_scales drawing_import_standards entity_modify_where entity_draw_order'.split())
-PROJECT = set('entity_list drawing_understand viewport_set_scale viewport_delete dimension_chain'.split())
+PROJECT = set('entity_list drawing_understand viewport_set_scale viewport_delete dimension_chain boundary_workflow drawing_clean_lines drawing_flatten door_line_detect area_schedule'.split())
 BUILDING = set('arch_grid grid_label grid_renumber parking_layout parking_row door_window_tag schedule_update area_schedule column_place beam_place wall_join ramp_draw stair_check'.split())
 
 
@@ -15,7 +15,7 @@ def check(tool_names):
     names=set(tool_names)
     requirements=[(dll,symbol) for group,dll,symbol in [
         (ARCH,'CadMcpArch2026V2Safe','MCPARCH2026V2SAFE'),
-        (PROJECT,'CadMcpProjectFix2026V4','MCPPROJECTFIX2026V4'),
+        (PROJECT,'CadMcpProjectFix2026V5','MCPPROJECTFIX2026V5'),
         (BUILDING,'CadMcpBuilding2026','MCPBUILDING2026')]
         if names & group]
     if not requirements:return {'ready':True,'modules':[]}

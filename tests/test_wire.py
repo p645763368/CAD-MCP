@@ -26,8 +26,8 @@ async def main():
                 assert not r.is_error and not (isinstance(data,dict) and data.get('ok') is False),(name,data)
                 return data
             status=await call('system_status')
-            assert status['backend']=='ezdxf' and status['build']=='efficiency-20261201.1',status
-            assert status['version']=='1.7.3' and status['tool_count']==248,status
+            assert status['backend']=='ezdxf' and status['build']=='workflows-20261204.1',status
+            assert status['version']=='1.9.0' and status['tool_count']==253,status
             for name in ['drawing_unit_context','viewport_list','dimension_chain','drawing_round_geometry','validation_check','drawing_finalize','drawing_deliver','grid_label','grid_renumber','parking_row','parking_layout','door_window_tag','schedule_update','area_schedule','column_place','beam_place','wall_join','ramp_draw','stair_check','arch_units_migrate']:
                 r=unpack(await client.call_tool('search_tools',{'query':name,'limit':1,'detail':True}))
                 assert r['tools'][0]['name']==name
@@ -50,5 +50,5 @@ async def main():
             assert rows['total']==1 and rows['rows'][0][0]==line['handle'],rows
         assert not (root/'unused-plugins').exists(),'Unexpected native deployment'
         print(json.dumps({'ok':True,'backend':'ezdxf','build':status['build'],'version':status['version'],
-                          'registered':248,'reopened_tools_discovered':3,'retired_search_and_call_checked':5,'in_memory_line_verified':True,'autocad_contacted':False}))
+                          'registered':253,'reopened_tools_discovered':3,'retired_search_and_call_checked':5,'in_memory_line_verified':True,'autocad_contacted':False}))
 if __name__=='__main__':asyncio.run(main())

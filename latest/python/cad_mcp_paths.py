@@ -4,8 +4,8 @@ import os
 import sys
 from pathlib import Path
 
-BUILD_ID = "reliability-20261201.1"
-NATIVE_MODULES = ("CadMcpNative2026", "CadMcpArch2026V2Safe", "CadMcpProjectFix2026V4", "CadMcpStatus2026", "CadMcpStatusIcons2026", "CadMcpBuilding2026", "CadMcpHistory2026")
+BUILD_ID = "workflows-20261204.1"
+NATIVE_MODULES = ("CadMcpNative2026", "CadMcpArch2026V2Safe", "CadMcpProjectFix2026V5", "CadMcpStatus2026", "CadMcpStatusIcons2026", "CadMcpBuilding2026", "CadMcpHistory2026")
 
 def absolute_directory(value: str, name: str) -> Path:
     path = Path(value).expanduser()

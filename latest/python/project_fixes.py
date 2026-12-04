@@ -4,7 +4,7 @@ from typing import Annotated,Literal
 from fastmcp import Context
 import json,time,uuid,math,functools,inspect
 from cad_mcp_paths import native_dll
-DLL = native_dll('CadMcpProjectFix2026V4')
+DLL = native_dll('CadMcpProjectFix2026V5')
 UNITS={1:('inch',25.4),2:('ft',304.8),4:('mm',1.),5:('cm',10.),6:('m',1000.)}
 FACTORS={name:mm for name,mm in UNITS.values()}
 
@@ -25,14 +25,14 @@ def dispatch(op,**args):
     if result!=marker:return result
     time.sleep(.02)
    raise RuntimeError('Native timeout; inspect CAD before retrying')
-  if invoke('(if (member "MCPPROJECTFIX2026V4" (atoms-family 1)) "loaded" "missing")')!='loaded':
+  if invoke('(if (member "MCPPROJECTFIX2026V5" (atoms-family 1)) "loaded" "missing")')!='loaded':
    if not DLL.is_file():raise RuntimeError('Missing project fix DLL')
    doc.SendCommand('(command "_.NETLOAD" '+json.dumps(str(DLL).replace('\\','/'))+')\n')
-   raise RuntimeError('已请求加载CadMcpProjectFix2026V4.dll；确认加载一次后重试。尚未派发操作。')
+   raise RuntimeError('已请求加载CadMcpProjectFix2026V5.dll；确认加载一次后重试。尚未派发操作。')
   def request(op,args):
    payload=json.dumps({'op':op,'document':identity,**args},ensure_ascii=True,separators=(',',':'))
    if len(payload)>24000:raise ValueError('Request too large')
-   r=json.loads(invoke('(car (MCPPROJECTFIX2026V4 '+json.dumps(payload)+'))'))
+   r=json.loads(invoke('(car (MCPPROJECTFIX2026V5 '+json.dumps(payload)+'))'))
    if not r.get('ok'):raise ValueError(r.get('error','Native failure'))
    return r
   r=request(op,args)
@@ -45,7 +45,7 @@ def dispatch(op,**args):
     expressions=[]
     for offset in offsets:
      payload=json.dumps({'op':'chunk','document':identity,'token':token,'offset':offset},ensure_ascii=True,separators=(',',':'))
-     expressions.append('(car (MCPPROJECTFIX2026V4 '+json.dumps(payload)+'))')
+     expressions.append('(car (MCPPROJECTFIX2026V5 '+json.dumps(payload)+'))')
     response=invoke('(strcat '+ ' "\\n" '.join(expressions)+')')
     parts=[json.loads(line) for line in response.splitlines()]
     if len(parts)!=len(offsets):raise ValueError('Invalid snapshot chunk batch')

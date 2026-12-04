@@ -13,7 +13,7 @@ public class Bridge {
  static double[] XY2(Point2d p)=>new[]{p.X,p.Y};
  static double Deg(double x)=>x*180/Math.PI;
  static object Chunk(int offset)=>new {ok=true,token,offset,data=cached.Substring(offset,Math.Min(64000,cached.Length-offset)),length=cached.Length};
- [LispFunction("MCPPROJECTFIX2026V4")]
+ [LispFunction("MCPPROJECTFIX2026V5")]
  public static ResultBuffer Run(ResultBuffer args){
   object result;
   try{
@@ -27,7 +27,13 @@ public class Bridge {
    }else{
     using var l=doc.LockDocument();using var tr=doc.Database.TransactionManager.StartTransaction();var db=doc.Database;
     result=op switch {
-     "ping"=>new {ok=true,version="1.0.0"},
+     "ping"=>new {ok=true,version="1.1.0"},
+     "inspect"=>Workflow.Inspect(a,db,tr),
+     "area_geometry"=>Workflow.Measure(a,db,tr),
+     "curve_preview"=>Workflow.CurvePreview(a,db,tr),
+     "boundary_apply"=>Workflow.CreateBoundaries(a,db,tr),
+     "flatten"=>Workflow.Flatten(a,db,tr),
+     "clean_lines"=>Workflow.CleanLines(a,db,tr),
      "entities"=>Entities(a,db,tr),
      "entity_snapshot"=>SnapshotReader.Read(a,db,tr),
      "viewports"=>Viewports(a,db,tr),

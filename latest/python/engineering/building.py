@@ -129,26 +129,38 @@ def parking_plan(specs,boundary,obstacles,mm,group,clearance,layer,label_layer,t
  if len(entities)>5000:raise ValueError('排布过大，请分批')
  return {'entities':entities,'updates':[],'result':{'count':len(accepted),'counts_by_kind':dict(Counter(r['kind'] for r in accepted)),'bays':accepted,'omitted':omitted,'group':group,'turning_swept_path_checked':False}}
 
-def area_rows(zones,rules,mm):
+def area_rows(zones,rules,mm,measurements=None):
  if not zones or not rules:raise ValueError('需要明确区域及项目计算规则')
- seen=set();out=[];geometry=[]
+ seen=set();out=[];geometry=[];measured={x['id']:x for x in measurements or []}
  for z in zones:
   ident=str(z['id']);floor=str(z['floor']);area_type=str(z.get('area_type','building'));rule=rules[z['rule']]
   if ident in seen:raise ValueError('区域id重复')
-  seen.add(ident);outer=ring(z['boundary']);cuts=[ring(p) for p in z.get('deductions',[])]
-  if any(not outer.covers(p) for p in cuts):raise ValueError('扣减边界必须在区域内: '+ident)
-  deduction=unary_union(cuts) if cuts else Polygon();net=outer.difference(deduction)
-  for old_floor,old_type,old_id,old in geometry:
-   if old_floor==floor and old_type==area_type and outer.intersection(old).area>1e-9:raise ValueError(f'同层区域重叠: {old_id}/{ident}')
-  geometry.append((floor,area_type,ident,outer));factor=positive(rule['factor'],'area factor',True)
+  seen.add(ident)
+  if measurements is None:
+   outer=ring(z['boundary']);cuts=[ring(p) for p in z.get('deductions',[])]
+   if any(not outer.covers(p) for p in cuts):raise ValueError('扣减边界必须在外圈内: '+ident)
+   deduction=unary_union(cuts) if cuts else Polygon();net=outer.difference(deduction)
+   for old_floor,old_type,old_id,old in geometry:
+    if old_floor==floor and old_type==area_type and net.intersection(old).area>1e-9:raise ValueError(f'同层净计入区域重叠: {old_id}/{ident}')
+   geometry.append((floor,area_type,ident,net));gross,ded,value=outer.area,deduction.area,net.area
+  else:
+   row=measured[ident]
+   if not row['verified']:raise ValueError('原生面积关系未通过校核: '+ident)
+   gross,ded,value=row['gross'],row['deduction'],row['net']
+  count=z.get('repeat',1)
+  if isinstance(count,bool) or not isinstance(count,int) or count<1:raise ValueError('repeat须为正整数')
+  if count>1 and not str(z.get('repeat_basis','')).strip():raise ValueError('标准层重复次数须填写repeat_basis')
+  coefficient=positive(rule['factor'],'area factor',True)
   if not str(rule.get('basis','')).strip() or not str(rule.get('version','')).strip():raise ValueError('规则须注明basis及version')
-  gross=outer.area*mm*mm/1e6;ded=deduction.area*mm*mm/1e6;value=net.area*mm*mm/1e6
-  out.append({'id':ident,'area_type':area_type,'floor':floor,'zone':str(z.get('zone','')),'name':str(z.get('name','')),'rule':z['rule'],'gross_m2':gross,'deduction_m2':ded,'net_m2':value,'factor':factor,'counted_m2':value*factor,'basis':rule['basis'],'version':rule['version']})
- totals={}
+  unit=mm*mm/1e6;gross*=unit;ded*=unit;value*=unit
+  out.append({'id':ident,'area_type':area_type,'floor':floor,'zone':str(z.get('zone','')),'name':str(z.get('name','')),'rule':z['rule'],
+   'gross_m2':gross,'deduction_m2':ded,'net_m2':value,'factor':coefficient,'repeat':count,'repeat_basis':z.get('repeat_basis',''),
+   'single_counted_m2':value*coefficient,'counted_m2':value*coefficient*count,'basis':rule['basis'],'version':rule['version'],
+   'boundary_handle':z.get('boundary_handle'),'deduction_handles':z.get('deduction_handles',[]),'geometry_engine':'AutoCAD.Region' if measurements is not None else 'polygon'})
+ totals={};totals_by_type={}
  for row in out:
   key=row['area_type']+'/'+row['floor']+'/'+row['zone'];totals[key]=totals.get(key,0)+row['counted_m2']
- totals_by_type={}
- for row in out:totals_by_type[row['area_type']]=totals_by_type.get(row['area_type'],0)+row['counted_m2']
+  kind=row['area_type'];totals_by_type[kind]=totals_by_type.get(kind,0)+row['counted_m2']
  return {'rows':out,'totals_m2':totals,'totals_by_type_m2':totals_by_type,'total_m2':next(iter(totals_by_type.values())) if len(totals_by_type)==1 else None}
 
 def ramp_plan(path,width_mm,elevations_mm,landings,mm,group,layer,max_slope=None):

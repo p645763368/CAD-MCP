@@ -250,15 +250,18 @@ def register(s):
   return await present(s,ctx,snap,{'entities':entities,'updates':updates,'result':{'rows':rows,'instance_count':len(blocks),'schedule_rows':len(rows),'rebuilt_table':rebuilt,'custom_columns':custom,'sources_by_tag':{tag:b['handles'] for tag,b in buckets.items()}}},dry_run,expected_token)
 
  @tool('area_schedule','按项目规则计算面积、扣减并按楼层分区汇总',['建筑面积','计容面积','面积汇总'],'destructive')
- async def area_schedule(zones:Annotated[list[dict],'[{id,name,floor,zone,rule,boundary:坐标多边形或boundary_handle, deductions:[多边形]}]'],rules:Annotated[dict,'规则名→{factor:非负系数,basis:依据说明,version:版本}'],group:str,at:list[float],scale:float=50,layer:str='A-AREA-SCHEDULE',replace:bool=False,model_units:Literal['mm','cm','m','inch','ft']|None=None,dry_run:bool=True,expected_token:str|None=None,ctx:Context=None)->dict:
-  """边界使用图纸单位；扣减区取并集防重复扣减，同层区域重叠拒绝。结果m²。规则由用户明确提供，不自动判断法定面积；支持已有闭合直线多段线边界。"""
-  snap=await snapshot(s,ctx);mm=factor(snap,model_units);resolved=[]
-  for zone in zones:
-   z=dict(zone)
-   if 'boundary_handle' in z:z['boundary']=list(g.polygon_row(selected(snap,[z['boundary_handle']])[0]).exterior.coords)[:-1]
-   resolved.append(z)
-  result=g.area_rows(resolved,rules,mm);cells=[['区域','楼层','分区','净面积m²','系数','计入m²']]+[[r['name'] or r['id'],r['floor'],r['zone'],f"{r['net_m2']:.3f}",f"{r['factor']:g}",f"{r['counted_m2']:.3f}"] for r in result['rows']]+[[f'合计:{kind}','','','','',f'{value:.3f}'] for kind,value in result['totals_by_type_m2'].items()]
-  plan={'entities':[g.table(cells,at,mm,g.positive(scale,'scale'),layer,g.record('area_schedule',group,mm,zones=resolved,rules=rules))],'updates':g.replacement(snap['rows'],'area_schedule',group,replace),'result':result}
+ async def area_schedule(zones:Annotated[list[dict],'[{id,name,floor,zone,rule,boundary:坐标多边形或boundary_handle, deductions:[多边形]}]'],rules:Annotated[dict,'规则名→{factor:非负系数,basis:依据说明,version:版本}'],group:str,at:list[float],scale:float=50,layer:str='A-AREA-SCHEDULE',replace:bool=False,model_units:Literal['mm','cm','m','inch','ft']|None=None,dry_run:bool=True,expected_token:str|None=None,label_points:Annotated[dict|None,"可选区域id→标注点[x,y]；随表格更新本组面积标注"]=None,ctx:Context=None)->dict:
+  """边界使用图纸单位；扣减区取并集防重复扣减，同层区域重叠拒绝。结果m²。规则由用户明确提供，不自动判断法定面积；支持已有闭合线弧多段线或圆，CAD原生布尔运算；按扣减后净区域判断重叠。repeat与repeat_basis明确标准层次数及其依据。"""
+  snap=await snapshot(s,ctx);mm=factor(snap,model_units)
+  from project_fixes import dispatch as measure
+  measured=await s._backend(ctx)._run(measure,'area_geometry',zones=zones)
+  result=g.area_rows(zones,rules,mm,measured['rows'])
+  cells=[['区域','楼层','分区','净面积m²','系数','次数','计入m²']]+[[r['name'] or r['id'],r['floor'],r['zone'],f"{r['net_m2']:.2f}",f"{r['factor']:g}",str(r['repeat']),f"{r['counted_m2']:.2f}"] for r in result['rows']]+[[f'合计:{kind}','','','','','',f'{value:.2f}'] for kind,value in result['totals_by_type_m2'].items()]
+  entities=[g.table(cells,at,mm,g.positive(scale,'scale'),layer,g.record('area_schedule',group,mm,zones=zones,rules=rules,label_points=label_points,measured_rows=result['rows']))]
+  for row in result['rows']:
+   if label_points and row['id'] in label_points:
+    entities.append(g.text(f"{row['name'] or row['id']} {row['floor']} {row['counted_m2']:.2f} m²",label_points[row['id']],2.5*scale/mm,layer,g.record('area_schedule_label',group,mm,zone_id=row['id'],boundary_handle=row['boundary_handle'],rule=row['rule'],repeat=row['repeat'],basis=row['basis'])))
+  plan={'entities':entities,'updates':g.replacement(snap['rows'],'area_schedule',group,replace),'result':result}
   return await present(s,ctx,snap,plan,dry_run,expected_token)
 
  @tool('column_place','按点位或直轴交点布置圆柱和矩形柱',['柱网落柱','布置柱'],'destructive')

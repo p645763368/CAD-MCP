@@ -402,14 +402,25 @@ class CadSearchTransform(BM25SearchTransform):
             """
             visible = await transform._get_visible_tools(ctx)
             outcome = transform.rank(visible, query, limit=limit, risk=risk)
+            from cad_mcp_paths import BUILD_ID
+            allowed={t.name for t in visible if risk=='any' or tool_risk(t)=='read' or risk=='write' and tool_risk(t)=='write'}
+            routes=[(('面积','轮廓','boundary'),['drawing_understand','entity_list','boundary_workflow','area_schedule','operation_status']),
+                    (('门线','开门','示例'),['selection_get','door_line_detect','entity_batch_modify','operation_status']),
+                    (('批量','连续','batch'),['cad_batch','operation_status']),
+                    (('重线','重叠'),['drawing_clean_lines','operation_status']),
+                    (('归零','压平'),['drawing_flatten','operation_status'])]
+            hint=next(([n for n in route if n in allowed] for words,route in routes if any(w in query.lower() for w in words)),[])
+            cache_note='同一catalog_id可复用已读取的参数说明；图纸变化后重新读图，不复用过期快照。'
+            catalog_id=BUILD_ID+':'+hashlib.sha256('|'.join(sorted(allowed)).encode()).hexdigest()[:12]
             if detail:
                 return {"tools": [{"name": t.name, "description": t.description,
                         "inputSchema": t.parameters,
                         "risk": tool_risk(t),
                         "annotations": t.annotations.model_dump(exclude_none=True) if t.annotations else {},
                         "meta": t.meta} for t in outcome.hits],
-                        "notice": outcome.notice()}
-            return await transform.render(outcome)
+                        "notice": outcome.notice(), "workflow_hint":hint, "catalog_id":catalog_id, "cache_note":cache_note}
+            rendered=await transform.render(outcome)
+            return {"results":rendered,"workflow_hint":hint,"catalog_id":catalog_id,"cache_note":cache_note}
 
         result = Tool.from_function(fn=search_tools, name=self._search_tool_name)
         result.annotations = ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True)

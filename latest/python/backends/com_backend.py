@@ -1866,32 +1866,27 @@ class ComBackend(AutoCADBackend):
         _ = app.Version  # raises if disconnected
 
     async def _run(self, func, *args, **kwargs):
-        """Run a callable in the COM executor thread, with a hard timeout.
+        """Run on the COM apartment while retaining an unfinished worker.
 
-        Without the timeout, an unresponsive AutoCAD (modal dialog, long Regen,
-        crashed COM bridge) would block the single-thread STA executor forever
-        and freeze every subsequent tool call.
-
-        Only a *real* deadline overrun may rebuild the apartment: on 3.11+
-        ``TimeoutError`` is ``asyncio.TimeoutError`` (and an ``OSError``
-        subclass), so a wrapped call that raises one itself reaches the handler
-        looking identical to an expired deadline. ``future.cancelled()`` tells
-        them apart — ``wait_for`` cancels the future it is waiting on, an
-        ordinary failure completes it — mirroring ``EzdxfBackend._async``.
-
-        R32 deliberately stops short of the ezdxf document quarantine here. There
-        is no ``self._doc`` to replace: the drawing belongs to the operator, lives
-        in AutoCAD's process, and AutoCAD's own single-threaded command processor
-        arbitrates the abandoned call — not us. The only "reopen" available would
-        close the operator's drawing and discard unsaved work the server never
-        created. What COM is exposed to is idempotency, so the message says the
-        call may still land.
+        A deadline or caller cancellation does not cancel AutoCAD. Shield the
+        future, reject subsequent COM work until it ends, and attach its late
+        result to the write receipt. An exception raised inside the worker is
+        distinguished from a deadline by future.done(). Never replay a write.
         """
         if self._executor is None:
             raise RuntimeError("ComBackend not connected. Call connect() first.")
+        pending = getattr(self, '_unfinished_call', None)
+        if pending is not None and not pending.done():
+            raise RuntimeError('上一COM调用仍在执行，状态未知；仅查询operation_status，勿继续写入')
+        if pending is not None:self._unfinished_call = None
+        import contextvars
+        from backends.operation_log import guard_document, current, late_result
+        context = contextvars.copy_context()
+        receipt = current.get()
         loop = asyncio.get_running_loop()
         timeout = config.settings.com_call_timeout
         def execute():
+            guard_document()
             parts = getattr(func, "__qualname__", "").split(".")
             method = parts[-3] if len(parts) >= 3 and parts[-2] == "<locals>" else ""
             if method not in _UNDOABLE_COM_METHODS or self._transaction_active:
@@ -1907,37 +1902,37 @@ class ComBackend(AutoCADBackend):
             finally:
                 if owns_group:
                     doc.EndUndoMark()
-        future = loop.run_in_executor(self._executor, execute)
+        future = loop.run_in_executor(self._executor, context.run, execute)
         try:
-            result = await asyncio.wait_for(future, timeout=timeout) if timeout > 0 else await future
+            result = await asyncio.wait_for(asyncio.shield(future), timeout=timeout) if timeout > 0 else await future
             if "app" in _COM_STATE:
                 self._connected = True
             return result
+        except asyncio.CancelledError:
+            if not future.done():
+                self._unfinished_call = future
+                def cancelled_finished(done):
+                    try:late_result(receipt, done.result())
+                    except Exception as error:late_result(receipt, error=error)
+                future.add_done_callback(cancelled_finished)
+            raise
         except TimeoutError as e:
-            if not future.cancelled():
+            if future.done():
                 # The call raised TimeoutError instead of overrunning the
                 # deadline (a dead network share, a re-raised socket timeout —
                 # and with timeout<=0 there is no deadline at all). That is an
                 # ordinary failure: let it through unchanged rather than
                 # blaming AutoCAD and discarding a live STA connection.
                 raise
-            log.error("COM call timed out after %.1fs; rebuilding executor", timeout)
-            # The worker thread is still blocked inside SendCommand and cannot be
-            # cancelled. Abandon it (shutdown(wait=False)) and start a fresh
-            # single-thread executor so the next call doesn't queue behind the
-            # stuck one and time out too. Drop the cached COM app for the same
-            # reason — the new thread must re-Dispatch in its own apartment.
-            stuck = self._executor
-            self._executor = ThreadPoolExecutor(max_workers=1, initializer=_com_init)
-            if stuck is not None:
-                # When the stuck SendCommand eventually unblocks, the queued
-                # teardown releases its COM apartment instead of leaking it (R5).
-                try:
-                    stuck.submit(_com_teardown)
-                except Exception:
-                    pass
-                stuck.shutdown(wait=False)
-            _COM_STATE.pop("app", None)
+            self._unfinished_call = future
+            def finished(done):
+                try:late_result(receipt, done.result())
+                except Exception as error:late_result(receipt, error=error)
+            future.add_done_callback(finished)
+            log.error("COM call timed out after %.1fs; pending call blocks subsequent work", timeout)
+            # Keep the same COM apartment. Subsequent work is blocked until
+            # this call ends; rebuilding a thread here could reuse a late proxy
+            # from the old apartment and create a second stream of writes.
             self._connected = False
             raise RuntimeError(
                 f"AutoCAD did not respond within {timeout:.0f}s. The application "
@@ -6919,8 +6914,7 @@ class ComBackend(AutoCADBackend):
             try:
                 cmd_active = int(doc.GetVariable("CMDACTIVE"))
             except Exception as exc:
-                log.debug("CMDACTIVE read failed, proceeding anyway: %s", exc)
-                cmd_active = 0
+                raise RuntimeError("无法确认CAD空闲，未建立撤销点") from exc
             if cmd_active:
                 return {
                     "ok": False,

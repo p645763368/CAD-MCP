@@ -156,7 +156,7 @@
   },
   "area_schedule": {
     "parameters": {
-      "zones": "区域列表：{id,floor,rule,boundary:[[x,y],...]或boundary_handle,name?,zone?,area_type?,deductions?:[多边形]}；area_type默认building，全部坐标用图纸单位。同楼层同面积类型的外轮廓不能重叠。",
+      "zones": "区域列表：{id,floor,rule,boundary或boundary_handle,boundary_bulges?,deductions?,deduction_handles?,deduction_curves?,name?,zone?,area_type?,repeat?,repeat_basis?}。坐标图纸单位，重复次数正整数，面积类型独立汇总。",
       "group": "本工具关联记录的组名；后续更新或替换须使用相同组名。",
       "at": "表格插入点[x,y]，WCS图纸单位。",
       "scale": "出图比例分母，如50表示1:50；控制纸面文字和符号尺寸。",
@@ -164,9 +164,10 @@
       "replace": "true替换本工具记录的同组内容；false遇已有同组内容时拒绝。先预览替换范围。",
       "model_units": "实际模型单位：mm毫米、cm厘米、m米、inch英寸、ft英尺；null读取INSUNITS。只控制本次单位解释，不修改INSUNITS或缩放原图。",
       "dry_run": "true只返回预览；false执行修改。",
-      "expected_token": "执行时传入相同参数预览返回的preview_token；图纸或参数变化后须重新预览。"
+      "expected_token": "执行时传入相同参数预览返回的preview_token；图纸或参数变化后须重新预览。",
+      "label_points": "区域id到WCS标注点的映射；省略不创建区域标注。"
     },
-    "description": "用户指定区域边界、面积类型与项目计算规则。扣减区必须位于外边界内，先取并集再扣减；同楼层、同area_type的外轮廓重叠时拒绝，不同面积类型分别统计。返回按面积类型/楼层/分区的汇总；图中表格包含逐区数据和各面积类型合计。边界为图纸单位，结果平方米；不自行确定法定面积系数。模型空间。\n默认dry_run=true仅预览；执行须dry_run=false并传expected_token=本次preview_token，其他参数保持一致。只操作当前文档模型空间，读取不完整拒绝写入；执行后不自动保存。",
+    "description": "按项目明确规则汇总面积；支持已有闭合线弧多段线、圆及坐标边界。CAD原生区域布尔运算合并扣减并计算净面积，同楼层、同area_type按扣减后的区域判断重叠。区域repeat默认1，重复层须填写repeat_basis；factor、basis和version由用户提供，不推断法规。标注与表格共用区域id、规则和未舍入数据，replace=true更新同组生成内容；源边界变化后显式重新调用。结果字段分开列面积类型、单层净面积、系数及重复次数，不用于推断客房层数。dry_run=true只预览；执行须相同参数及preview_token；不保存。",
     "summary": "按项目规则计算面积、扣减并按楼层分区汇总"
   },
   "balloon_add": {
@@ -584,7 +585,8 @@
     "parameters": {
       "operations": "顺序操作列表：{handle,action,...}；action支持move(dx,dy)、rotate(base_x,base_y,angle_deg)、scale(base_x,base_y,factor)、delete、set_properties(layer,color,...)。"
     },
-    "summary": "批量移动、旋转、缩放、删改实体"
+    "summary": "批量移动、旋转、缩放、删改实体",
+    "description": "按顺序执行移动、旋转、缩放、删除和属性修改。首次错误停止后续对象，返回ok/state/results/errors/skipped；COM超时为unknown，需查询operation_status核查，禁止自动重放。部分完成不会被外层cad_batch当作成功。支持的COM写入会返回operation_id，记录保存在本机；不自动保存图纸。"
   },
   "entity_change_space": {
     "parameters": {
@@ -1764,5 +1766,107 @@
   },
   "viewport_set_scale": {
     "summary": "按原始数值比例或实际单位设置普通视口出图比例"
+  },
+  "operation_status": {
+    "summary": "查询写入批次记录及当前对象状态",
+    "description": "查询写入批次记录及当前对象状态。\n记录保存在本机，含完成/部分完成/失败/未知及逐步结果。completed只说明调用结束，postconditions_verified另示几何校验。未知操作须核查，不能自动重试。MCP重启后仍可读记录；旧COM调用是否结束仅原进程能报告。",
+    "parameters": {
+      "operation_id": "写入返回的operation_id；null列出最近20项",
+      "verify": "true在记录所指图纸当前活动时只读核查对象；绝不重放操作"
+    },
+    "risk": "read",
+    "aliases": [
+      "超时核查",
+      "修改到哪一步",
+      "操作记录",
+      "批次状态"
+    ]
+  },
+  "boundary_workflow": {
+    "summary": "从选区提取线弧闭环、预览偏移并生成计量PL",
+    "description": "从选区提取线弧闭环、预览偏移并生成计量PL。\n只识别端点能组成简单闭环的LINE/ARC/CIRCLE/二维多段线，保留圆弧；多路交点、自交、超容差断口列为问题，不自动补墙或推断用途。返回环的包含关系、来源句柄、文字和单位；内环仅为几何关系，不自动认定为庭院。偏移/面积由CAD原生临时几何计算，预览不写图。执行须相同参数及preview_token；原生事务写入并保留源图，不保存。",
+    "parameters": {
+      "handles": "明确参与拼接的源句柄；与frame_handle二选一",
+      "region": "WCS范围[xmin,ymin,xmax,ymax]",
+      "layers": "参与识别的图层精确名称；框选时建议指定墙线层",
+      "frame_handle": "已有框线句柄，只作为读取范围，不作为建筑轮廓",
+      "include_blocks": "只读展开静态块；嵌套来源只用于追溯",
+      "tolerance_mm": "端点拼接容差毫米；容差内归并会列出位移",
+      "offset_mm": "外环偏移毫米；0保留原边界，非负",
+      "direction": "outward外扩；inward内缩。",
+      "offset_inner": "true时内环反向偏移；false保持内环原位",
+      "selected_candidates": "执行哪些候选编号；存在断口/未读对象时必须显式选择",
+      "layer": "输出独立图层；须在预览前创建",
+      "include_context": "返回选区原始图元供进一步分析",
+      "dry_run": "true只预览；false须提供本次preview_token。",
+      "expected_token": "原样传入同参数预览返回的preview_token；图纸改变需重新预览。"
+    },
+    "risk": "write",
+    "aliases": [
+      "选区轮廓",
+      "框选外墙",
+      "轮廓预览",
+      "外墙面积边界",
+      "内院轮廓"
+    ]
+  },
+  "door_line_detect": {
+    "summary": "按预选示例查找开门短线并给出识别依据",
+    "description": "按预选示例查找开门短线并给出识别依据。\n只读匹配直线长度、穿墙关系和近垂直方向；弧墙按局部切线判断。返回候选、附近文字及存疑项，不直接改层。文字只提供single分类线索，不能证明门属于房间或区分入口/内部门；用途须按用户规则确认。块内路径只读。",
+    "parameters": {
+      "sample_handles": "用户提供的开门短线示例句柄。",
+      "wall_layers": "作为墙线依据的图层精确名称。",
+      "region": "WCS包围盒[xmin,ymin,xmax,ymax]，图纸单位。",
+      "frame_handle": "已有框线句柄，作为读取范围。",
+      "include_blocks": "只读展开静态块，未支持对象单列。",
+      "length_tolerance": "示例长度相对容差，0到1。",
+      "angle_tolerance_deg": "接近垂直的角度容差，0到45度之间。",
+      "room_distance_mm": "查找附近房间文字的距离，毫米。",
+      "single_room_keywords": "单门房间文字提示关键词；只提供线索，不直接改层。"
+    },
+    "risk": "read",
+    "aliases": [
+      "按示例找门",
+      "开门短线识别",
+      "门线候选"
+    ]
+  },
+  "drawing_clean_lines": {
+    "summary": "预览并清理同层直线的完全或局部重叠",
+    "description": "预览并清理同层直线的完全或局部重叠。\n单次最多2000条，仅处理模型空间的根LINE，按同层、颜色、线型、线宽、线型比例、打印样式、法向、厚度、标高分组；不改跨层共线、圆弧、多段线或块定义。完全覆盖删除，局部覆盖保留未覆盖区间并保留源属性。preview_token绑定源图元，执行为原生事务；不保存。跳过项明确列出。",
+    "parameters": {
+      "handles": "目标图元句柄；null按选区或scope读取。",
+      "region": "WCS包围盒[xmin,ymin,xmax,ymax]，图纸单位。",
+      "layers": "参与处理的图层精确名称列表；null不过滤。",
+      "frame_handle": "已有框线句柄，作为读取范围。",
+      "tolerance_mm": "几何判断容差，毫米，须正有限数。",
+      "dry_run": "true只预览；false须提供本次preview_token。",
+      "expected_token": "原样传入同参数预览返回的preview_token；图纸改变需重新预览。"
+    },
+    "risk": "destructive",
+    "aliases": [
+      "局部重线",
+      "墙线重叠清理",
+      "部分重叠线"
+    ]
+  },
+  "drawing_flatten": {
+    "summary": "预览并将支持图元的Z坐标及可选厚度归零",
+    "description": "预览并将支持图元的Z坐标及可选厚度归零。\n支持直线、平行XY的轻量多段线/圆/弧/文字/块参照，以及点和三维多段线；保留XY，不修正法向。scope=all含布局。共享块定义默认不处理；显式启用会影响该定义的所有实例。外参定义内容不修改；宿主图中的块参照（含外参参照）只处理插入点，未处理的块内几何不保证归零；倾斜平面和未支持类型列明，默认阻止执行，allow_partial才执行支持部分。Z和厚度已为0时不修改。预览与执行须同一状态和token，原生事务，不保存。",
+    "parameters": {
+      "handles": "目标图元句柄；null按选区或scope读取。",
+      "scope": "model模型空间；all含布局空间。",
+      "include_block_definitions": "是否处理共享块定义；true影响其所有实例，默认false。",
+      "zero_thickness": "是否同时清零受支持图元厚度。",
+      "allow_partial": "默认false；true明确允许仅处理受支持部分，跳过项仍列出。",
+      "dry_run": "true只预览；false须提供本次preview_token。",
+      "expected_token": "原样传入同参数预览返回的preview_token；图纸改变需重新预览。"
+    },
+    "risk": "destructive",
+    "aliases": [
+      "Z轴归零",
+      "全图压平",
+      "图元标高归零"
+    ]
   }
 }

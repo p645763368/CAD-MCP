@@ -4837,6 +4837,8 @@ async def entity_batch_modify(
     b = _backend(ctx)
     results = []
     errors = []
+    from backends.operation_log import checkpoint, uncertain
+    state = "completed"
     total = len(operations)
     await ctx.info(f"Batch modifying {total} entities")
 
@@ -4846,7 +4848,8 @@ async def entity_batch_modify(
         action = op.get("action", "").lower()
         if not handle or not action:
             errors.append({"index": i, "error": "Missing 'handle' or 'action'"})
-            continue
+            state = "partial" if results else "failed"
+            break
         try:
             if action == "move":
                 await b.entity_move(handle, op.get("dx", 0), op.get("dy", 0), op.get("dz", 0))
@@ -4871,12 +4874,16 @@ async def entity_batch_modify(
                 )
                 results.append({"handle": handle, "action": "set_properties", "ok": True})
             else:
-                errors.append({"index": i, "error": f"Unknown action: {action}"})
+                raise ValueError(f"Unknown action: {action}")
+            checkpoint("entity_batch_modify.step",op,"completed",results[-1])
         except Exception as exc:
             errors.append({"index": i, "handle": handle, "action": action, "error": str(exc)})
+            state = "unknown" if uncertain(exc) else "partial" if results else "failed"
+            checkpoint("entity_batch_modify.step",op,state,error=str(exc))
+            break
 
     await ctx.report_progress(total, total)
-    return {"modified": len(results), "errors": errors, "results": results}
+    return {"ok": not errors, "state": state, "modified": len(results), "errors": errors, "results": results, "skipped": total-len(results)-len(errors), "readback_verified": False}
 
 
 # ---------------------------------------------------------------------------
@@ -11559,6 +11566,11 @@ _building_delivery.register(__import__(__name__))
 
 ARCHITECTURE_RETIRED_TOOLS = frozenset(['mech_hole_pattern', 'std_feature_draw', 'std_part_insert', 'std_part_list', 'drawing_scale_check'])
 assert not (ARCHITECTURE_RETIRED_TOOLS & {t.name for t in _local_tool_components()})
+
+import workflow_tools as _workflow_tools
+_workflow_tools.register(__import__(__name__))
+from backends.operation_log import install as _install_operation_log
+_install_operation_log(__import__(__name__))
 
 # Apply user-facing contracts after all replacement registrations.
 from discovery.chinese_review import apply_review as _apply_chinese_review

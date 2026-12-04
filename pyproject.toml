@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "autocad-mcp-pro"
-version = "1.8.0"
+version = "1.9.0"
 description = "Maintained portable AutoCAD 2026 MCP architectural tooling"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -24,7 +24,7 @@ autocad-mcp-doctor = "cad_mcp_deploy:doctor_main"
 
 [tool.setuptools]
 package-dir = {"" = "latest/python"}
-py-modules = ["server", "config", "security", "version", "arch_tools", "arch_deep_tools", "project_fixes", "cad_mcp_paths", "cad_mcp_launcher", "cad_mcp_deploy", "precision_tools", "cad_mcp_status", "building_bridge", "building_tools", "building_delivery", "building_units"]
+py-modules = ["server", "config", "security", "version", "arch_tools", "arch_deep_tools", "project_fixes", "cad_mcp_paths", "cad_mcp_launcher", "cad_mcp_deploy", "precision_tools", "cad_mcp_status", "building_bridge", "building_tools", "building_delivery", "building_units", "workflow_tools"]
 include-package-data = true
 
 [tool.setuptools.packages.find]
@@ -39,7 +39,7 @@ discovery = ["*.tsv", "*.json"]
 [tool.setuptools.data-files]
 "share/cad-mcp/native/CadMcpNative2026.bundle/Contents/Win64" = ["latest/native/CadMcpNative2026.bundle/Contents/Win64/CadMcpNative2026.dll"]
 "share/cad-mcp/native/CadMcpArch2026V2Safe.bundle/Contents/Win64" = ["latest/native/CadMcpArch2026V2Safe.bundle/Contents/Win64/CadMcpArch2026V2Safe.dll"]
-"share/cad-mcp/native/CadMcpProjectFix2026V4.bundle/Contents/Win64" = ["latest/native/CadMcpProjectFix2026V4.bundle/Contents/Win64/CadMcpProjectFix2026V4.dll"]
+"share/cad-mcp/native/CadMcpProjectFix2026V5.bundle/Contents/Win64" = ["latest/native/CadMcpProjectFix2026V5.bundle/Contents/Win64/CadMcpProjectFix2026V5.dll"]
 
 "share/cad-mcp/native/CadMcpStatus2026.bundle/Contents/Win64" = ["latest/native/CadMcpStatus2026.bundle/Contents/Win64/CadMcpStatus2026.dll", "latest/native/CadMcpStatus2026.bundle/Contents/Win64/CadMcpStatusIcons2026.dll"]
 "share/cad-mcp/native/CadMcpStatus2026.bundle" = ["latest/native/CadMcpStatus2026.bundle/PackageContents.xml"]

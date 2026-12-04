@@ -43,6 +43,9 @@ internal static class SnapshotReader {
    if(currentRevision!=null && currentRevision.Owner.UnmanagedObject==e.Document.Database.UnmanagedObject){cached=null;currentRevision.Dispose();currentRevision=null;}
   };
  }
+ public static void Ensure(string token,Database db){
+  if(cached==null||currentRevision==null||cached.Token!=token||cached.DatabaseIdentity!=db.UnmanagedObject||cached.Revision!=currentRevision.Value||DateTime.UtcNow>cached.Expires)throw new ArgumentException("快照已改变；重新预览");
+ }
  static string S(JsonElement a,string k,string fallback="") => a.TryGetProperty(k,out var v)&&v.ValueKind!=JsonValueKind.Null?v.GetString()??fallback:fallback;
  static bool B(JsonElement a,string k) => a.TryGetProperty(k,out var v)&&v.ValueKind==JsonValueKind.True;
  static int N(JsonElement a,string k,int fallback) => a.TryGetProperty(k,out var v)?v.GetInt32():fallback;
@@ -127,7 +130,7 @@ internal static class SnapshotReader {
      Put("bounding_box",new{min=XY(ext.MinPoint),max=XY(ext.MaxPoint)});
     }
     if(geometry) switch(e) {
-     case Line x:Put("start",XY(x.StartPoint));Put("end",XY(x.EndPoint));Put("start_z",x.StartPoint.Z);Put("end_z",x.EndPoint.Z);Put("length",x.Length);break;
+     case Line x:Put("start",XY(x.StartPoint));Put("end",XY(x.EndPoint));Put("start_z",x.StartPoint.Z);Put("end_z",x.EndPoint.Z);Put("thickness",x.Thickness);Put("normal",new[]{x.Normal.X,x.Normal.Y,x.Normal.Z});Put("length",x.Length);break;
      case Polyline x:
       if(Math.Abs(Math.Abs(x.Normal.Z)-1)>1e-8)throw new ArgumentException("tilted_polyline_not_supported");
       Put("points",Enumerable.Range(0,x.NumberOfVertices).Select(i=>XY(x.GetPoint3dAt(i))).ToArray());Put("bulges",Enumerable.Range(0,x.NumberOfVertices).Select(i=>x.GetBulgeAt(i)*(x.Normal.Z<0?-1:1)).ToArray());Put("closed",x.Closed);Put("elevation",x.GetPoint3dAt(0).Z);Put("length",x.Length);break;
